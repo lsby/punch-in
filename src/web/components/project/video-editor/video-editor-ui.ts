@@ -7,7 +7,8 @@ export type 控制栏按钮集合 = {
   撤销按钮: HTMLButtonElement
   重做按钮: HTMLButtonElement
   切换混音器按钮: HTMLButtonElement
-  剪辑规则按钮: HTMLButtonElement
+  分割按钮: HTMLButtonElement
+  自动剪辑按钮: HTMLButtonElement
   导出按钮: HTMLButtonElement
   存储按钮: HTMLButtonElement
 }
@@ -68,7 +69,8 @@ export function 创建控制栏(判断是否正在录制: () => boolean): 控制
   let 撤销按钮 = 创建工具按钮('撤销')
   let 重做按钮 = 创建工具按钮('重做')
   let 切换混音器按钮 = 创建工具按钮('混音器')
-  let 剪辑规则按钮 = 创建工具按钮('剪辑规则')
+  let 分割按钮 = 创建工具按钮('在播放头处分割')
+  let 自动剪辑按钮 = 创建工具按钮('自动剪辑…')
   let 存储按钮 = 创建工具按钮('本地存储')
   存储按钮.className = 'storage-button'
 
@@ -126,7 +128,8 @@ export function 创建控制栏(判断是否正在录制: () => boolean): 控制
     重做按钮,
     选择屏幕按钮,
     切换混音器按钮,
-    剪辑规则按钮,
+    分割按钮,
+    自动剪辑按钮,
     存储按钮,
     导出按钮,
   )
@@ -138,7 +141,8 @@ export function 创建控制栏(判断是否正在录制: () => boolean): 控制
     撤销按钮,
     重做按钮,
     切换混音器按钮,
-    剪辑规则按钮,
+    分割按钮,
+    自动剪辑按钮,
     存储按钮,
     导出按钮,
   }
@@ -170,4 +174,65 @@ function 创建工具按钮(文本: string): HTMLButtonElement {
     按钮.style.borderColor = '#444c56'
   }
   return 按钮
+}
+
+export function 构建编辑器主体(
+  控制栏: HTMLElement,
+  预览组件: HTMLElement,
+  时间轴组件: HTMLElement,
+  混音器组件: HTMLElement,
+): { 容器: HTMLElement; 混音器包装: HTMLElement } {
+  let 容器 = 创建元素('div', {
+    style: {
+      width: '100%',
+      height: '100vh',
+      display: 'flex',
+      flexDirection: 'column',
+      padding: '20px',
+      boxSizing: 'border-box',
+      background: '#121212',
+      color: '#fff',
+      fontFamily: "'Inter', sans-serif",
+      gap: '16px',
+    },
+  })
+
+  // 中部主区域
+  let 中部区域 = 创建元素('div', { style: { display: 'flex', flex: '1', gap: '16px', minHeight: '0' } })
+
+  // 左侧主体 (预览 + 时间轴)
+  let 左侧主体 = 创建元素('div', {
+    style: { display: 'flex', flexDirection: 'column', flex: '1', gap: '16px', minWidth: '0' },
+  })
+
+  // 预览区域
+  let 预览容器 = 创建元素('div', {
+    style: {
+      flex: '1',
+      position: 'relative',
+      minHeight: '0',
+      display: 'flex',
+      flexDirection: 'column',
+      boxSizing: 'border-box',
+      backgroundColor: '#000',
+      borderRadius: '12px',
+      overflow: 'hidden',
+    },
+  })
+  预览容器.append(预览组件)
+
+  // 底部时间轴与混音器区域
+  let 底部容器 = 创建元素('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px', flexShrink: '0' } })
+
+  时间轴组件.style.height = '200px'
+
+  let 混音器包装 = 创建元素('div', { style: { display: 'none' } })
+  混音器包装.append(混音器组件)
+
+  底部容器.append(时间轴组件, 混音器包装)
+  左侧主体.append(预览容器, 底部容器)
+  中部区域.append(左侧主体)
+
+  容器.append(控制栏, 中部区域)
+  return { 容器, 混音器包装 }
 }

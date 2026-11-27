@@ -1,10 +1,11 @@
 import { 组件基类 } from '../../../base/base'
+import { 创建元素 } from '../../../global/tools/create-element'
 import { 视频片段 } from './video-preview'
 import { 绘制刻度尺, 绘制波形 } from './video-timeline-canvas'
 import { 构建时间轴UI } from './video-timeline-ui'
 import { 格式化时间 } from './video-timeline-utils'
 
-type 发出事件类型 = { 进度跳转: number }
+type 发出事件类型 = { 进度跳转: number; 区域切换: number }
 type 监听事件类型 = {}
 
 export class 视频时间轴组件 extends 组件基类<发出事件类型, 监听事件类型> {
@@ -28,7 +29,16 @@ export class 视频时间轴组件 extends 组件基类<发出事件类型, 监�
   private 峰值数据: number[] | null = null
   private 真实时长: number = 0
   private 当前时间: number = 0
-  private 排除片段列表: { start: number; end: number }[] = []
+  private 剪辑区域: { start: number; end: number; 保留: boolean }[] = []
+  private 指针操作: {
+    id: number
+    类型: '进度' | '平移'
+    起始X: number
+    起始Y: number
+    起始滚动: number
+    已拖动: boolean
+  } | null = null
+  private 窗口尺寸变化 = (): void => this.调整画布尺寸()
   private 全局最大峰值: number = 0
   private 已处理实时峰值数: number = 0
 
@@ -68,7 +78,7 @@ export class 视频时间轴组件 extends 组件基类<发出事件类型, 监�
       if (this.预览窗 !== null) this.预览窗.style.display = 'none'
     }
 
-    let 获取当前时间 = (e: MouseEvent): number => {
+    let 获取当前时间 = (e: { clientX: number }): number => {
       if (this.轨道容器 === null) return 0
       let 容器矩形 = this.轨道容器.getBoundingClientRect()
       let 相对X = e.clientX - 容器矩形.left + this.轨道容器.scrollLeft
@@ -77,10 +87,10 @@ export class 视频时间轴组件 extends 组件基类<发出事件类型, 监�
     }
 
     let 容器移动逻辑 = (e: MouseEvent): void => {
-      if (this.预览窗 === null || this.轨道容器 === null || this.是否正在拖拽进度 || this.真实时长 <= 0) return
+      if (this.预览窗 === null || this.轨道容器 === null || this.指针操作 !== null || this.真实时长 <= 0) return
 
       if (this.预览视频 === null) {
-        this.预览视频 = document.createElement('video')
+        this.预览视频 = 创建元素('video')
         this.预览视频.muted = true
         this.预览视频.onseeked = (): void => {
           if (this.预览画布 !== null && this.预览视频 !== null) {
@@ -152,61 +162,70 @@ export class 视频时间轴组件 extends 组件基类<发出事件类型, 监�
     this.内容层.onmousemove = 容器移动逻辑
     this.轨道容器.onmousemove = 容器移动逻辑
 
-    this.交互层.onmousedown = (e: MouseEvent): void => {
-      if (this.轨道容器 === null || this.真实时长 <= 0) return
-      if (e.button === 0) {
+    this.轨道容器.onpointerdown = (e: PointerEvent): void => {
+      if (e.button !== 0 || this.轨道容器 === null || this.真实时长 <= 0 || this.指针操作 !== null) return
+      let 矩形 = this.轨道容器.getBoundingClientRect()
+      let x = e.clientX - 矩形.left
+      let y = e.clientY - 矩形.top
+      if (x < 0 || x >= this.轨道容器.clientWidth || y < 0 || y >= this.轨道容器.clientHeight) return
+      let 类型: '进度' | '平移' = y < 32 ? '进度' : '平移'
+      this.指针操作 = {
+        id: e.pointerId,
+        类型,
+        起始X: e.clientX,
+        起始Y: e.clientY,
+        起始滚动: this.轨道容器.scrollLeft,
+        已拖动: false,
+      }
+      this.轨道容器.setPointerCapture(e.pointerId)
+      if (this.预览窗 !== null) this.预览窗.style.display = 'none'
+      if (类型 === '进度') {
         this.是否正在拖拽进度 = true
-        if (this.预览窗 !== null) this.预览窗.style.display = 'none'
+        let 时间 = 获取当前时间(e)
+        this.当前时间 = 时间
+        this.更新播放头()
+        this.派发事件('进度跳转', 时间)
+      }
+      e.preventDefault()
+    }
 
-        let 执行更新 = (event: MouseEvent): void => {
-          let 时间 = 获取当前时间(event)
-          this.派发事件('进度跳转', 时间)
-          this.当前时间 = 时间
-          this.更新播放头()
+    this.轨道容器.onpointermove = (e: PointerEvent): void => {
+      let 操作 = this.指针操作
+      if (操作 === null || 操作.id !== e.pointerId || this.轨道容器 === null) return
+      if (操作.类型 === '进度') {
+        let 时间 = 获取当前时间(e)
+        this.当前时间 = 时间
+        this.更新播放头()
+        this.派发事件('进度跳转', 时间)
+      } else {
+        let 差值 = e.clientX - 操作.起始X
+        if (Math.hypot(差值, e.clientY - 操作.起始Y) > 5) 操作.已拖动 = true
+        if (操作.已拖动) {
+          this.轨道容器.style.cursor = 'grabbing'
+          this.轨道容器.scrollLeft = 操作.起始滚动 - 差值
         }
-
-        执行更新(e)
-
-        let 处理移动 = (moveEvent: MouseEvent): void => {
-          if (this.是否正在拖拽进度) 执行更新(moveEvent)
-        }
-        let 处理抬起 = (): void => {
-          this.是否正在拖拽进度 = false
-          window.removeEventListener('mousemove', 处理移动)
-          window.removeEventListener('mouseup', 处理抬起)
-        }
-        window.addEventListener('mousemove', 处理移动)
-        window.addEventListener('mouseup', 处理抬起)
-      } else if (e.button === 2) {
-        let 起始X = e.clientX
-        let 起始Scroll = this.轨道容器.scrollLeft
-        this.轨道容器.style.cursor = 'grabbing'
-
-        if (this.预览窗 !== null) this.预览窗.style.display = 'none'
-
-        let 处理移动 = (moveEvent: MouseEvent): void => {
-          let 差值 = moveEvent.clientX - 起始X
-          if (this.轨道容器 !== null) {
-            this.轨道容器.scrollLeft = 起始Scroll - 差值
-          }
-        }
-        let 处理抬起 = (): void => {
-          if (this.轨道容器 !== null) this.轨道容器.style.cursor = 'default'
-          window.removeEventListener('mousemove', 处理移动)
-          window.removeEventListener('mouseup', 处理抬起)
-        }
-        window.addEventListener('mousemove', 处理移动)
-        window.addEventListener('mouseup', 处理抬起)
       }
     }
 
-    this.轨道容器.onmousedown = (e: MouseEvent): void => {
-      if (this.轨道容器 !== null && (e.offsetX > this.轨道容器.clientWidth || e.offsetY > this.轨道容器.clientHeight)) {
-        return
+    this.轨道容器.onpointerup = (e: PointerEvent): void => {
+      let 操作 = this.指针操作
+      if (操作 === null || 操作.id !== e.pointerId || this.轨道容器 === null) return
+      if (
+        操作.类型 === '平移' &&
+        操作.已拖动 === false &&
+        Math.hypot(e.clientX - 操作.起始X, e.clientY - 操作.起始Y) <= 5
+      ) {
+        let 矩形 = this.轨道容器.getBoundingClientRect()
+        let 时间 = (e.clientX - 矩形.left + this.轨道容器.scrollLeft) / this.当前缩放
+        if (时间 >= 0 && 时间 < this.真实时长) this.派发事件('区域切换', 时间)
       }
-      if (e.target === this.轨道容器 || e.target === this.内容层) {
-        this.交互层?.dispatchEvent(new MouseEvent('mousedown', e))
-      }
+      this.结束指针操作()
+    }
+    this.轨道容器.onpointercancel = (e: PointerEvent): void => {
+      if (this.指针操作?.id === e.pointerId) this.结束指针操作()
+    }
+    this.轨道容器.onlostpointercapture = (e: PointerEvent): void => {
+      if (this.指针操作?.id === e.pointerId) this.结束指针操作()
     }
 
     this.轨道容器.onwheel = (e: WheelEvent): void => {
@@ -216,7 +235,7 @@ export class 视频时间轴组件 extends 组件基类<发出事件类型, 监�
         let 缩放因子 = e.deltaY > 0 ? 0.9 : 1.1
         let 新缩放 = this.当前缩放 * 缩放因子
 
-        let 锚点时间 = 获取当前时间(e as unknown as MouseEvent)
+        let 锚点时间 = 获取当前时间(e)
         if (this.轨道容器 === null) throw new Error('意外的空值')
         let 容器矩形 = this.轨道容器.getBoundingClientRect()
         let 锚点相对视口X = e.clientX - 容器矩形.left
@@ -240,7 +259,7 @@ export class 视频时间轴组件 extends 组件基类<发出事件类型, 监�
       this.调整画布尺寸()
     })
     this.观察器.observe(this.轨道容器)
-    window.addEventListener('resize', this.调整画布尺寸.bind(this))
+    window.addEventListener('resize', this.窗口尺寸变化)
 
     // 立即触发一次重绘，确保初始化时可见
     this.调整画布尺寸()
@@ -251,11 +270,26 @@ export class 视频时间轴组件 extends 组件基类<发出事件类型, 监�
       this.观察器.unobserve(this.轨道容器)
       this.观察器.disconnect()
     }
-    window.removeEventListener('resize', this.调整画布尺寸.bind(this))
+    this.结束指针操作()
+    window.removeEventListener('resize', this.窗口尺寸变化)
+    if (this.动画请求 !== null) {
+      cancelAnimationFrame(this.动画请求)
+      this.动画请求 = null
+    }
     if (this.预览视频 !== null) {
       this.预览视频.src = ''
       this.预览视频.load()
       this.预览视频 = null
+    }
+  }
+
+  private 结束指针操作(): void {
+    let 操作 = this.指针操作
+    this.指针操作 = null
+    this.是否正在拖拽进度 = false
+    if (this.轨道容器 !== null) {
+      this.轨道容器.style.cursor = 'default'
+      if (操作 !== null && this.轨道容器.hasPointerCapture(操作.id)) this.轨道容器.releasePointerCapture(操作.id)
     }
   }
 
@@ -296,32 +330,40 @@ export class 视频时间轴组件 extends 组件基类<发出事件类型, 监�
   }
 
   public 设置排除片段(片段: { start: number; end: number }[]): void {
-    this.排除片段列表 = 片段
-    this.渲染排除片段()
+    this.设置剪辑区域(片段.map((项) => ({ ...项, 保留: false })))
   }
 
-  private 渲染排除片段(): void {
+  public 设置剪辑区域(区域: { start: number; end: number; 保留: boolean }[]): void {
+    this.剪辑区域 = 区域
+    this.渲染剪辑区域()
+  }
+
+  private 渲染剪辑区域(): void {
     if (this.交互层 === null) return
-    this.交互层.innerHTML = ''
-    for (let p of this.排除片段列表) {
-      let startX = p.start * this.当前缩放
-      let w = (p.end - p.start) * this.当前缩放
-      let div = document.createElement('div')
-      div.style.position = 'absolute'
-      div.style.left = `${startX}px`
-      div.style.width = `${w}px`
-      div.style.top = '0'
-      div.style.height = '100%'
-      div.style.background = `repeating-linear-gradient(
-        45deg,
-        rgba(239, 68, 68, 0.05),
-        rgba(239, 68, 68, 0.05) 10px,
-        rgba(239, 68, 68, 0.15) 10px,
-        rgba(239, 68, 68, 0.15) 20px
-      )`
-      div.style.borderLeft = '1px solid rgba(239, 68, 68, 0.4)'
-      div.style.borderRight = '1px solid rgba(239, 68, 68, 0.4)'
-      div.style.pointerEvents = 'none'
+    this.交互层.replaceChildren()
+    for (let 区域 of this.剪辑区域) {
+      let div = 创建元素('div', {
+        style: {
+          position: 'absolute',
+          left: `${区域.start * this.当前缩放}px`,
+          width: `${(区域.end - 区域.start) * this.当前缩放}px`,
+          top: '0',
+          height: '100%',
+          borderLeft: '1px solid rgba(239, 68, 68, 0.6)',
+          borderRight: '1px solid rgba(239, 68, 68, 0.6)',
+          boxSizing: 'border-box',
+          pointerEvents: 'none',
+        },
+      })
+      if (区域.保留 === false) {
+        div.style.background = `repeating-linear-gradient(
+          45deg,
+          rgba(239, 68, 68, 0.05),
+          rgba(239, 68, 68, 0.05) 10px,
+          rgba(239, 68, 68, 0.15) 10px,
+          rgba(239, 68, 68, 0.15) 20px
+        )`
+      }
       this.交互层.append(div)
     }
   }
@@ -338,7 +380,7 @@ export class 视频时间轴组件 extends 组件基类<发出事件类型, 监�
     if (this.交互层 !== null) this.交互层.style.width = `${总宽度}px`
 
     if (this.轨道容器 === null || this.真实时长 <= 0) {
-      this.渲染排除片段()
+      this.渲染剪辑区域()
       this.触发重绘()
       return
     }
@@ -354,7 +396,7 @@ export class 视频时间轴组件 extends 组件基类<发出事件类型, 监�
 
     this.轨道容器.scrollLeft = 实际锚点时间 * 实际缩放 - 实际锚点偏移
 
-    this.渲染排除片段()
+    this.渲染剪辑区域()
     this.触发重绘()
   }
 
@@ -363,7 +405,7 @@ export class 视频时间轴组件 extends 组件基类<发出事件类型, 监�
     this.当前时间 = 时间
     this.更新播放头()
 
-    if (this.轨道容器 !== null) {
+    if (this.轨道容器 !== null && this.指针操作 === null) {
       let x = 时间 * this.当前缩放
       let viewWidth = this.轨道容器.clientWidth
       let sl = this.轨道容器.scrollLeft
@@ -386,7 +428,7 @@ export class 视频时间轴组件 extends 组件基类<发出事件类型, 监�
   public 设置峰值数据(数据: number[], 样本率: number = 100, 自动适应缩放: boolean = true): void {
     this.峰值数据 = 数据
     this.已处理实时峰值数 = 数据.length
-    this.真实时长 = 数据.length / 样本率
+    this.真实时长 = Math.max(数据.length / 样本率, ...this.播放列表.map((片段) => 片段.start + 片段.duration))
     this.全局最大峰值 = 0
     for (let p of this.峰值数据) {
       if (p > this.全局最大峰值) this.全局最大峰值 = p

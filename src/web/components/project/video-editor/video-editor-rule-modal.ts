@@ -1,12 +1,9 @@
-import { 关闭模态框, 显示模态框 } from '../../../global/manager/modal-manager'
+import { 显示模态框 } from '../../../global/manager/modal-manager'
 import { 创建元素 } from '../../../global/tools/create-element'
 import { 增强样式类型 } from '../../../global/types/style'
-import { 裁剪规则 } from './video-editor-types'
+import { 自动剪辑配置Schema, type 自动剪辑配置 } from './video-editor-types'
 
-export async function 打开规则编辑模态框(
-  已有规则: 裁剪规则 | undefined,
-  确认回调: (规则: 裁剪规则) => void,
-): Promise<void> {
+export async function 打开自动剪辑配置(确认命令: (配置: 自动剪辑配置) => Promise<void>): Promise<void> {
   let 容器 = 创建元素('div', {
     style: {
       display: 'flex',
@@ -57,57 +54,23 @@ export async function 打开规则编辑模态框(
     return { 容器: 分组容器, 内容区: 内容区 }
   }
 
-  // --- 0. 状态 ---
-  let 状态分组 = 创建分组('基本状态')
-  let 启用规则行 = 创建元素('div', { style: { display: 'flex', gap: '8px', alignItems: 'center' } })
-  let 规则启用开关 = 创建元素('input', {
-    type: 'checkbox',
-    checked: 已有规则 !== undefined ? 已有规则.已禁用 !== true : true,
-    style: { cursor: 'pointer' },
-  })
-  启用规则行.append(规则启用开关, 创建元素('span', { textContent: '启用此规则' }))
-  状态分组.内容区.append(启用规则行)
-
   // --- 1. 选择视频部分的规则描述 ---
   let 选择部分分组 = 创建分组('选择描述')
 
   // 音量行
   let 音量容器 = 创建元素('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px' } })
   let 音量头部 = 创建元素('div', { style: { display: 'flex', gap: '8px', alignItems: 'center' } })
-  let 音量开关 = 创建元素('input', {
-    type: 'checkbox',
-    checked: 已有规则 !== undefined ? (已有规则.选择部分.音量阈值?.是否启用 ?? true) : true,
-    style: { cursor: 'pointer' },
-  })
+  let 音量开关 = 创建元素('input', { type: 'checkbox', checked: true, style: { cursor: 'pointer' } })
   音量头部.append(音量开关, 创建元素('span', { textContent: '音量范围:', style: { fontWeight: '500' } }))
 
   let 音量内容 = 创建元素('div', { style: { display: 'flex', gap: '8px', alignItems: 'center', paddingLeft: '24px' } })
   let 音量类型 = 创建元素('select', { style: { ...输入项样式, flex: '1' } })
   音量类型.innerHTML =
     '<option value="相对峰值百分比">相对峰值百分比</option><option value="分贝强度">分贝强度</option>'
-  if (已有规则?.选择部分.音量阈值 !== undefined) 音量类型.value = 已有规则.选择部分.音量阈值.类型
 
-  let 音量最小值 = 创建元素('input', {
-    type: 'number',
-    value:
-      已有规则?.选择部分.音量阈值 !== undefined
-        ? 已有规则.选择部分.音量阈值.类型 === '相对峰值百分比'
-          ? (已有规则.选择部分.音量阈值.最小值 * 100).toString()
-          : 已有规则.选择部分.音量阈值.最小值.toString()
-        : '0',
-    style: { ...输入项样式, width: '60px' },
-  })
-  let 音量最大值 = 创建元素('input', {
-    type: 'number',
-    value:
-      已有规则?.选择部分.音量阈值 !== undefined
-        ? 已有规则.选择部分.音量阈值.类型 === '相对峰值百分比'
-          ? (已有规则.选择部分.音量阈值.最大值 * 100).toString()
-          : 已有规则.选择部分.音量阈值.最大值.toString()
-        : '5',
-    style: { ...输入项样式, width: '60px' },
-  })
-  let 音量单位 = 创建元素('span', { textContent: 已有规则?.选择部分.音量阈值?.类型 === '分贝强度' ? 'dB' : '%' })
+  let 音量最小值 = 创建元素('input', { type: 'number', value: '0', style: { ...输入项样式, width: '60px' } })
+  let 音量最大值 = 创建元素('input', { type: 'number', value: '5', style: { ...输入项样式, width: '60px' } })
+  let 音量单位 = 创建元素('span', { textContent: '%' })
 
   音量类型.onchange = (): void => {
     音量单位.textContent = 音量类型.value === '分贝强度' ? 'dB' : '%'
@@ -135,11 +98,7 @@ export async function 打开规则编辑模态框(
   // 持续时间行
   let 持续时间容器 = 创建元素('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px' } })
   let 持续时间头部 = 创建元素('div', { style: { display: 'flex', gap: '8px', alignItems: 'center' } })
-  let 持续时间开关 = 创建元素('input', {
-    type: 'checkbox',
-    checked: 已有规则 !== undefined ? (已有规则.选择部分.持续时间?.是否启用 ?? true) : true,
-    style: { cursor: 'pointer' },
-  })
+  let 持续时间开关 = 创建元素('input', { type: 'checkbox', checked: true, style: { cursor: 'pointer' } })
   持续时间头部.append(持续时间开关, 创建元素('span', { textContent: '持续时间:', style: { fontWeight: '500' } }))
 
   let 持续时间内容 = 创建元素('div', {
@@ -147,12 +106,7 @@ export async function 打开规则编辑模态框(
   })
   let 持续时间符号 = 创建元素('select', { style: { ...输入项样式, flex: '1' } })
   持续时间符号.innerHTML = '<option value=">">大于</option><option value="<">小于</option>'
-  if (已有规则?.选择部分.持续时间 !== undefined) 持续时间符号.value = 已有规则.选择部分.持续时间.符号
-  let 持续时间值 = 创建元素('input', {
-    type: 'number',
-    value: 已有规则?.选择部分.持续时间 !== undefined ? 已有规则.选择部分.持续时间.值.toString() : '0.3',
-    style: { ...输入项样式, width: '60px' },
-  })
+  let 持续时间值 = 创建元素('input', { type: 'number', value: '0.3', style: { ...输入项样式, width: '60px' } })
   持续时间内容.append(持续时间符号, 持续时间值, 创建元素('span', { textContent: '秒' }))
   持续时间容器.append(持续时间头部, 持续时间内容)
 
@@ -175,12 +129,8 @@ export async function 打开规则编辑模态框(
   let 微调符号 = 创建元素('select', { style: { ...输入项样式, flex: '1' } })
   微调符号.innerHTML =
     '<option value="内缩">内缩</option><option value="外扩">外扩</option><option value="不处理">不处理</option>'
-  微调符号.value = 已有规则 !== undefined ? 已有规则.二次处理.区域微调.类型 : '不处理'
-  let 微调值 = 创建元素('input', {
-    type: 'number',
-    value: 已有规则 !== undefined ? 已有规则.二次处理.区域微调.值.toString() : '0.5',
-    style: { ...输入项样式, width: '60px' },
-  })
+  微调符号.value = '不处理'
+  let 微调值 = 创建元素('input', { type: 'number', value: '0.5', style: { ...输入项样式, width: '60px' } })
 
   let 更新微调状态 = (): void => {
     微调值.disabled = 微调符号.value === '不处理'
@@ -201,7 +151,7 @@ export async function 打开规则编辑模态框(
   let 过滤内容 = 创建元素('div', { style: { display: 'flex', gap: '8px', alignItems: 'center' } })
   let 过滤值 = 创建元素('input', {
     type: 'number',
-    value: 已有规则 !== undefined ? 已有规则.二次处理.强制过滤时长.toString() : '0.1',
+    value: '0.1',
     step: '0.01',
     min: '0',
     style: { ...输入项样式, width: '100%' },
@@ -219,14 +169,13 @@ export async function 打开规则编辑模态框(
   let 行为内容 = 创建元素('div', { style: { display: 'flex', gap: '8px', alignItems: 'center' } })
   let 行为符号 = 创建元素('select', { style: { ...输入项样式, flex: '1' } })
   行为符号.innerHTML = '<option value="去除">从时间轴中去除</option><option value="保留">在时间轴中保留</option>'
-  if (已有规则 !== undefined) 行为符号.value = 已有规则.行为
   行为内容.append(行为符号)
   行为容器.append(行为内容)
 
   行为分组.内容区.append(行为容器)
 
   let 确定按钮 = 创建元素('button', {
-    textContent: 已有规则 !== undefined ? '保存规则修改' : '确定添加规则',
+    textContent: '执行自动剪辑',
     style: {
       padding: '12px 16px',
       backgroundColor: '#4f46e5',
@@ -252,39 +201,50 @@ export async function 打开规则编辑模态框(
     确定按钮.style.boxShadow = '0 4px 12px rgba(79, 70, 229, 0.2)'
   }
 
-  容器.append(状态分组.容器, 全局配置分组.容器, 选择部分分组.容器, 微调分组.容器, 行为分组.容器, 确定按钮)
+  let 错误提示 = 创建元素('div', { style: { color: 'var(--错误颜色)' } })
+  let 取消按钮 = 创建元素('button', { textContent: '取消', style: { ...输入项样式, cursor: 'pointer' } })
+  容器.append(全局配置分组.容器, 选择部分分组.容器, 微调分组.容器, 行为分组.容器, 错误提示, 确定按钮, 取消按钮)
 
-  确定按钮.onclick = (): void => {
-    let 新规则: 裁剪规则 = {
-      id: 已有规则 !== undefined ? 已有规则.id : Math.random().toString(),
-      已禁用: !规则启用开关.checked,
-      选择部分: {
-        音量阈值: {
-          是否启用: 音量开关.checked,
-          类型: 音量类型.value as '相对峰值百分比' | '分贝强度',
-          最小值:
-            音量类型.value === '相对峰值百分比' ? parseFloat(音量最小值.value) / 100 : parseFloat(音量最小值.value),
-          最大值:
-            音量类型.value === '相对峰值百分比' ? parseFloat(音量最大值.value) / 100 : parseFloat(音量最大值.value),
-        },
-        持续时间: {
-          是否启用: 持续时间开关.checked,
-          符号: 持续时间符号.value as '>' | '<',
-          值: parseFloat(持续时间值.value),
-        },
-      },
-      二次处理: {
-        区域微调: { 类型: 微调符号.value as '外扩' | '内缩' | '不处理', 值: parseFloat(微调值.value) },
-        强制过滤时长: parseFloat(过滤值.value),
-      },
-      行为: 行为符号.value.includes('去除') ? '去除' : '保留',
-    }
-    确认回调(新规则)
-    void 关闭模态框()
+  let 句柄 = 显示模态框({ 标题: '自动剪辑配置', 可关闭: false, 宽度: '440px', 高度: 'auto', 最大高度: '80vh' }, 容器)
+  取消按钮.onclick = (): void => {
+    void 句柄.关闭()
   }
-
-  显示模态框(
-    { 标题: 已有规则 !== undefined ? '编辑剪辑规则' : '添加剪辑规则', 宽度: '440px', 高度: 'auto', 最大高度: '80vh' },
-    容器,
-  )
+  确定按钮.onclick = (): void => {
+    void (async (): Promise<void> => {
+      确定按钮.disabled = true
+      取消按钮.disabled = true
+      错误提示.textContent = ''
+      try {
+        let 解析结果 = 自动剪辑配置Schema.safeParse({
+          选择部分: {
+            音量阈值: {
+              是否启用: 音量开关.checked,
+              类型: 音量类型.value,
+              最小值: 音量类型.value === '相对峰值百分比' ? 音量最小值.valueAsNumber / 100 : 音量最小值.valueAsNumber,
+              最大值: 音量类型.value === '相对峰值百分比' ? 音量最大值.valueAsNumber / 100 : 音量最大值.valueAsNumber,
+            },
+            持续时间: { 是否启用: 持续时间开关.checked, 符号: 持续时间符号.value, 值: 持续时间值.valueAsNumber },
+          },
+          二次处理: {
+            区域微调: { 类型: 微调符号.value, 值: 微调值.valueAsNumber },
+            强制过滤时长: 过滤值.valueAsNumber,
+          },
+          行为: 行为符号.value,
+        })
+        if (解析结果.success === false) {
+          错误提示.textContent = 解析结果.error.issues
+            .map((问题) => `${问题.path.join('.')}: ${问题.message}`)
+            .join('；')
+          return
+        }
+        await 确认命令(解析结果.data)
+        await 句柄.关闭()
+      } catch (错误) {
+        错误提示.textContent = 错误 instanceof Error ? 错误.message : '自动剪辑失败，请重试'
+      } finally {
+        确定按钮.disabled = false
+        取消按钮.disabled = false
+      }
+    })()
+  }
 }

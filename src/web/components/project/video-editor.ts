@@ -1,13 +1,12 @@
+import { 切分区域, 视频区域, 计算排除, 设置区域状态 } from '../../../model/video-editing/video-regions'
 import { 组件基类 } from '../../base/base'
-import { 创建元素 } from '../../global/tools/create-element'
 import { 视频混音器组件 } from './video-editor/video-audio-mixer'
 import { 弹出Electron屏幕选择, 弹出浏览器采集设置 } from './video-editor/video-capture-dialog'
 import { 视频音频分析器, 音频轨道来源 } from './video-editor/video-editor-audio'
 import { 视频录制器 } from './video-editor/video-editor-recorder'
-import { 创建规则面板 } from './video-editor/video-editor-rule-panel'
-import { 裁剪规则 } from './video-editor/video-editor-types'
-import { 创建控制栏, 控制栏按钮集合 } from './video-editor/video-editor-ui'
-import { 计算排除片段 } from './video-editor/video-editor-utils'
+import { 打开自动剪辑配置 } from './video-editor/video-editor-rule-modal'
+import { 创建控制栏, 控制栏按钮集合, 构建编辑器主体 } from './video-editor/video-editor-ui'
+import { 计算匹配片段 } from './video-editor/video-editor-utils'
 import { 显示视频导出面板 } from './video-editor/video-export-dialog'
 import { 视频片段, 视频预览组件 } from './video-editor/video-preview'
 import { 视频本地存储 } from './video-editor/video-storage'
@@ -16,8 +15,13 @@ import { 视频时间轴组件 } from './video-editor/video-timeline'
 
 type 发出事件类型 = {}
 type 监听事件类型 = {}
-type 编辑器状态 = { 切片列表: 视频片段[]; 实时波形数据: number[] }
-type 历史状态 = { 切片列表: 视频片段[]; 实时波形数据: Float32Array<ArrayBuffer> }
+type 编辑器状态 = { 切片列表: 视频片段[]; 实时波形数据: number[]; 区域列表: 视频区域[]; 当前时间: number }
+type 历史状态 = {
+  切片列表: 视频片段[]
+  实时波形数据: Float32Array<ArrayBuffer>
+  区域列表: 视频区域[]
+  当前时间: number
+}
 
 let 最大历史内存字节数 = 32 * 1024 * 1024
 
@@ -45,8 +49,13 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
 
   private 历史栈: 历史状态[] = []
   private 重做栈: 历史状态[] = []
-  private 当前规则列表: 裁剪规则[] = []
+  private 区域列表: 视频区域[] = []
+  private 正在保存剪辑 = false
   private 当前排除片段: { start: number; end: number }[] = []
+
+  private 是否忙碌(): boolean {
+    return this.录制器.是否忙碌() || this.正在保存剪辑 || this.录制启动任务 !== null
+  }
 
   private 保存历史(): void {
     this.历史栈.push(this.创建历史状态())
@@ -58,6 +67,8 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
     return {
       切片列表: structuredClone(this.录制器.切片列表),
       实时波形数据: Float32Array.from(this.录制器.实时波形数据),
+      区域列表: structuredClone(this.区域列表),
+      当前时间: this.时间轴组件?.获取当前时间() ?? 0,
     }
   }
 
@@ -74,6 +85,7 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
   }
 
   private 应用状态(状态: 编辑器状态): void {
+    this.区域列表 = structuredClone(状态.区域列表)
     this.录制器.切片列表 = 状态.切片列表
     this.录制器.实时波形数据 = 状态.实时波形数据
     this.预览组件?.设置播放列表(this.录制器.切片列表)
@@ -81,47 +93,46 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
     this.时间轴组件?.设置峰值数据(this.录制器.实时波形数据, 100, false)
     this.重新计算排除片段()
 
-    // 跳转到最后一段的末尾，或者 0
-    let 结束时间 = 0
-    if (this.录制器.切片列表.length > 0) {
-      let 最后一段 = this.录制器.切片列表[this.录制器.切片列表.length - 1]
-      if (最后一段 !== undefined) {
-        结束时间 = 最后一段.start + 最后一段.duration
-      }
-    }
-    this.预览组件?.跳转(结束时间)
-    this.时间轴组件?.同步进度(结束时间)
+    this.预览组件?.跳转(状态.当前时间)
+    this.时间轴组件?.同步进度(状态.当前时间)
   }
 
-  private async 执行撤销(): Promise<void> {
-    let 状态 = this.历史栈.pop()
-    if (状态 !== undefined) {
-      this.重做栈.push(this.创建历史状态())
-      this.应用状态({ 切片列表: 状态.切片列表, 实时波形数据: Array.from(状态.实时波形数据) })
+  private async 执行历史切换(来源: 历史状态[], 目标: 历史状态[]): Promise<void> {
+    let 状态 = 来源.at(-1)
+    if (状态 === undefined || this.正在保存剪辑) return
+    this.正在保存剪辑 = true
+    try {
+      let 波形 = Array.from(状态.实时波形数据)
+      await this.本地存储.保存时间轴(状态.切片列表, 波形, 状态.区域列表)
+      目标.push(this.创建历史状态())
+      来源.pop()
+      this.应用状态({ ...状态, 实时波形数据: 波形 })
       this.限制历史内存()
-      await this.本地存储.保存时间轴(this.录制器.切片列表, this.录制器.实时波形数据)
-    }
-  }
-
-  private async 执行重做(): Promise<void> {
-    let 状态 = this.重做栈.pop()
-    if (状态 !== undefined) {
-      this.历史栈.push(this.创建历史状态())
-      this.应用状态({ 切片列表: 状态.切片列表, 实时波形数据: Array.from(状态.实时波形数据) })
-      this.限制历史内存()
-      await this.本地存储.保存时间轴(this.录制器.切片列表, this.录制器.实时波形数据)
+    } catch (错误) {
+      alert(`恢复编辑失败：${String(错误)}`)
+    } finally {
+      this.正在保存剪辑 = false
     }
   }
 
   private 重新计算排除片段(): void {
-    let 峰值数据 = this.时间轴组件?.获取峰值数据()
-    if (峰值数据 === null || 峰值数据 === undefined || 峰值数据.length === 0) {
-      this.当前排除片段 = []
-    } else {
-      this.当前排除片段 = 计算排除片段(峰值数据.length / 100, 峰值数据, 100, this.当前规则列表)
-    }
-    this.时间轴组件?.设置排除片段(this.当前排除片段)
+    this.当前排除片段 = 计算排除(this.区域列表)
+    this.时间轴组件?.设置剪辑区域(this.区域列表)
     this.预览组件?.设置排除片段(this.当前排除片段)
+  }
+
+  private async 修改剪辑(新区域: 视频区域[]): Promise<void> {
+    if (this.是否忙碌()) throw new Error('请等待录制或保存完成')
+    if (JSON.stringify(新区域) === JSON.stringify(this.区域列表)) return
+    this.正在保存剪辑 = true
+    try {
+      await this.本地存储.保存时间轴(this.录制器.切片列表, this.录制器.实时波形数据, 新区域)
+      this.保存历史()
+      this.区域列表 = 新区域
+      this.重新计算排除片段()
+    } finally {
+      this.正在保存剪辑 = false
+    }
   }
 
   protected override async 当加载时(): Promise<void> {
@@ -129,76 +140,13 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
     this.获得宿主样式().width = '100%'
     this.获得宿主样式().height = '100vh'
 
-    let 容器 = 创建元素('div', {
-      style: {
-        width: '100%',
-        height: '100vh',
-        display: 'flex',
-        flexDirection: 'column',
-        padding: '20px',
-        boxSizing: 'border-box',
-        background: '#121212',
-        color: '#fff',
-        fontFamily: "'Inter', sans-serif",
-        gap: '16px',
-      },
-    })
-
-    // 顶部控制栏
     let 按钮集 = 创建控制栏(() => this.录制器.是否正在录制())
     this.控制栏按钮 = 按钮集
-
-    // 中部主区域
-    let 中部区域 = 创建元素('div', { style: { display: 'flex', flex: '1', gap: '16px', minHeight: '0' } })
-
-    // 左侧主体 (预览 + 时间轴)
-    let 左侧主体 = 创建元素('div', {
-      style: { display: 'flex', flexDirection: 'column', flex: '1', gap: '16px', minWidth: '0' },
-    })
-
-    // 预览区域
-    let 预览容器 = 创建元素('div', {
-      style: {
-        flex: '1',
-        position: 'relative',
-        minHeight: '0',
-        display: 'flex',
-        flexDirection: 'column',
-        boxSizing: 'border-box',
-        backgroundColor: '#000',
-        borderRadius: '12px',
-        overflow: 'hidden',
-      },
-    })
     this.预览组件 = new 视频预览组件()
-    预览容器.append(this.预览组件)
-
-    // 底部时间轴与混音器区域
-    let 底部容器 = 创建元素('div', {
-      style: { display: 'flex', flexDirection: 'column', gap: '12px', flexShrink: '0' },
-    })
-
     this.时间轴组件 = new 视频时间轴组件()
-    this.时间轴组件.style.height = '200px'
-
-    let 混音器包装 = 创建元素('div', { style: { display: 'none' } })
     this.混音器组件 = new 视频混音器组件()
     this.音频分析器.设置混音器(this.混音器组件)
-    混音器包装.append(this.混音器组件)
-
-    // 规则面板 (放在右侧)
-    let 规则面板包装 = 创建元素('div', { style: { display: 'none', width: '320px', flexShrink: '0', height: '100%' } })
-    let 规则面板 = 创建规则面板((规则列表) => {
-      this.当前规则列表 = [...规则列表]
-      this.重新计算排除片段()
-    })
-    规则面板包装.append(规则面板.面板元素)
-
-    底部容器.append(this.时间轴组件, 混音器包装)
-    左侧主体.append(预览容器, 底部容器)
-    中部区域.append(左侧主体, 规则面板包装)
-
-    容器.append(按钮集.控制栏, 中部区域)
+    let { 容器, 混音器包装 } = 构建编辑器主体(按钮集.控制栏, this.预览组件, this.时间轴组件, this.混音器组件)
     this.shadow.append(容器)
 
     let 恢复状态 = await this.本地存储.初始化().catch((错误: unknown) => {
@@ -207,7 +155,12 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
     })
     this.录制器.切片列表 = 恢复状态.片段列表
     this.录制器.实时波形数据 = 恢复状态.实时波形数据
-    this.应用状态({ 切片列表: 恢复状态.片段列表, 实时波形数据: 恢复状态.实时波形数据 })
+    this.应用状态({
+      切片列表: 恢复状态.片段列表,
+      实时波形数据: 恢复状态.实时波形数据,
+      区域列表: 恢复状态.区域列表,
+      当前时间: 恢复状态.片段列表.reduce((结束, 片段) => Math.max(结束, 片段.start + 片段.duration), 0),
+    })
     if (恢复状态.恢复提示 !== null) alert(恢复状态.恢复提示)
     await this.清理未引用片段()
     await this.刷新存储状态()
@@ -225,16 +178,25 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
       }
     }
 
-    按钮集.剪辑规则按钮.onclick = (): void => {
-      if (规则面板包装.style.display === 'none') {
-        规则面板包装.style.display = 'block'
-      } else {
-        规则面板包装.style.display = 'none'
+    按钮集.分割按钮.onclick = async (): Promise<void> => {
+      try {
+        await this.修改剪辑(切分区域(this.区域列表, this.时间轴组件?.获取当前时间() ?? 0))
+      } catch (错误) {
+        alert(`分割失败：${String(错误)}`)
       }
+    }
+    按钮集.自动剪辑按钮.onclick = async (): Promise<void> => {
+      if (this.是否忙碌()) return
+      await 打开自动剪辑配置(async (配置): Promise<void> => {
+        let 峰值 = this.录制器.实时波形数据
+        let 时长 = this.区域列表.at(-1)?.end ?? 0
+        let 匹配 = 计算匹配片段(时长, 峰值, 100, 配置)
+        await this.修改剪辑(设置区域状态(this.区域列表, 匹配, 配置.行为 === '保留'))
+      })
     }
 
     按钮集.导出按钮.onclick = async (): Promise<void> => {
-      if (this.录制器.是否忙碌()) {
+      if (this.是否忙碌()) {
         alert('请等待当前录制暂停收尾')
         return
       }
@@ -243,31 +205,31 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
 
     按钮集.存储按钮.onclick = async (): Promise<void> => {
       await 显示存储管理面板(this.本地存储, {
-        是否允许删除: (): boolean => this.录制器.是否忙碌() === false,
+        是否允许删除: (): boolean => this.是否忙碌() === false,
         当前会话已删除: async (): Promise<void> => {
           this.历史栈 = []
           this.重做栈 = []
           this.录制器.切片列表 = []
           this.录制器.实时波形数据 = []
           this.录制器.重置视频码率()
-          this.应用状态({ 切片列表: [], 实时波形数据: [] })
+          this.应用状态({ 切片列表: [], 实时波形数据: [], 区域列表: [], 当前时间: 0 })
           await this.刷新存储状态()
         },
       })
     }
 
     按钮集.撤销按钮.onclick = async (): Promise<void> => {
-      if (this.录制器.是否忙碌()) return
-      await this.执行撤销()
+      if (this.是否忙碌()) return
+      await this.执行历史切换(this.历史栈, this.重做栈)
     }
 
     按钮集.重做按钮.onclick = async (): Promise<void> => {
-      if (this.录制器.是否忙碌()) return
-      await this.执行重做()
+      if (this.是否忙碌()) return
+      await this.执行历史切换(this.重做栈, this.历史栈)
     }
 
     按钮集.选择屏幕按钮.onclick = async (): Promise<void> => {
-      if (this.录制器.是否忙碌()) {
+      if (this.是否忙碌()) {
         alert('请先暂停当前录制')
         return
       }
@@ -333,7 +295,7 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
         }
         return
       }
-      if (this.录制器.是否忙碌()) return
+      if (this.是否忙碌()) return
       if (this.当前媒体流 === null) {
         alert('请先选择屏幕')
         return
@@ -346,6 +308,17 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
         if (this.录制启动任务 === 启动任务) this.录制启动任务 = null
       }
     }
+
+    this.时间轴组件.监听发出事件('区域切换', async (e): Promise<void> => {
+      if (this.是否忙碌()) return
+      let 区域 = this.区域列表.find((项) => e.detail >= 项.start && e.detail < 项.end)
+      if (区域 === undefined) return
+      try {
+        await this.修改剪辑(设置区域状态(this.区域列表, [{ start: 区域.start, end: 区域.end }], 区域.保留 === false))
+      } catch (错误) {
+        alert(`切换区域失败：${String(错误)}`)
+      }
+    })
 
     // 事件联动
     this.预览组件.监听发出事件('进度变化', async (e): Promise<void> => {
@@ -369,7 +342,7 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
 
   private async 开始当前录制(按钮集: 控制栏按钮集合): Promise<void> {
     let 录制起点 = this.时间轴组件?.获取当前时间() ?? 0
-    this.保存历史()
+    let 录制前状态 = this.创建历史状态()
     按钮集.录制按钮.disabled = true
     按钮集.录制按钮.textContent = '正在启动'
     try {
@@ -393,6 +366,7 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
           this.预览组件?.设置播放列表(新切片列表)
           this.时间轴组件?.设置播放列表(新切片列表)
           this.时间轴组件?.设置峰值数据(波形数据, 100, false)
+          this.区域列表 = this.本地存储.获得剪辑区域()
           this.重新计算排除片段()
           this.时间轴组件?.同步进度(结束时间)
           this.预览组件?.跳转(结束时间)
@@ -403,9 +377,11 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
           alert(`录制失败: ${错误.message}`)
         },
       })
+      this.历史栈.push(录制前状态)
+      this.重做栈 = []
+      this.限制历史内存()
       this.设置录制按钮状态(true)
     } catch (错误) {
-      this.历史栈.pop()
       if (this.当前媒体流 !== null) this.预览组件?.设置视频流(this.当前媒体流)
       this.设置录制按钮状态(false)
       alert(`开始录制失败: ${String(错误)}`)

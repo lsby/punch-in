@@ -1,33 +1,16 @@
 import { StreamTargetChunk } from 'mediabunny'
 import { z } from 'zod'
+import { 创建区域, 按新录制截断追加, 视频区域 } from '../../../../model/video-editing/video-regions'
+import {
+  会话清单Schema,
+  创建空录制会话,
+  录制会话清单,
+  旧会话清单Schema,
+} from '../../../../model/video-editing/video-session'
 import { 持久视频片段, 视频片段 } from './video-editor-media'
 
-let 持久视频片段Schema = z.object({
-  id: z.string(),
-  会话ID: z.string(),
-  文件名: z.string(),
-  start: z.number().finite().nonnegative(),
-  duration: z.number().finite().nonnegative(),
-  字节数: z.number().int().nonnegative(),
-})
-let 进行中片段Schema = z.object({
-  id: z.string(),
-  文件名: z.string(),
-  start: z.number().finite().nonnegative(),
-  开始时间: z.number(),
-})
-let 会话清单Schema = z.object({
-  版本: z.literal(1),
-  会话ID: z.string(),
-  创建时间: z.number(),
-  更新时间: z.number(),
-  已导出: z.boolean(),
-  片段列表: z.array(持久视频片段Schema),
-  实时波形数据: z.array(z.number().finite().nonnegative()),
-  进行中片段: 进行中片段Schema.optional(),
-})
+export type { 录制会话清单 } from '../../../../model/video-editing/video-session'
 
-export type 录制会话清单 = z.infer<typeof 会话清单Schema>
 export type 存储统计 = {
   录制字节数: number
   来源已用字节数: number
@@ -127,11 +110,17 @@ class OPFS录制可写流 {
 export class 视频本地存储 {
   private 根目录: FileSystemDirectoryHandle | null = null
   private 当前清单: 录制会话清单 | null = null
+  private 已保存清单: 录制会话清单 | null = null
   private 对象URL = new Map<string, string>()
   private 释放占用锁: (() => void) | null = null
   private 占用锁任务: Promise<void> | null = null
 
-  public async 初始化(): Promise<{ 片段列表: 视频片段[]; 实时波形数据: number[]; 恢复提示: string | null }> {
+  public async 初始化(): Promise<{
+    片段列表: 视频片段[]
+    实时波形数据: number[]
+    区域列表: 视频区域[]
+    恢复提示: string | null
+  }> {
     await this.获得占用锁()
     try {
       this.根目录 = await (
@@ -140,11 +129,13 @@ export class 视频本地存储 {
       await navigator.storage.persist()
       let 清单列表 = await this.读取全部清单()
       this.当前清单 = 清单列表.sort((a, b) => b.更新时间 - a.更新时间)[0] ?? this.创建空清单()
+      this.已保存清单 = 会话清单Schema.parse(this.当前清单)
       let 恢复提示 = await this.恢复进行中片段()
       await this.保存清单()
       return {
         片段列表: await this.构建运行时片段(this.当前清单.片段列表),
         实时波形数据: [...this.当前清单.实时波形数据],
+        区域列表: this.获得剪辑区域(),
         恢复提示,
       }
     } catch (错误) {
@@ -156,6 +147,11 @@ export class 视频本地存储 {
   public 获得当前会话ID(): string {
     if (this.当前清单 === null) throw new Error('本地录制存储尚未初始化')
     return this.当前清单.会话ID
+  }
+
+  public 获得剪辑区域(): 视频区域[] {
+    if (this.当前清单 === null) throw new Error('本地录制存储尚未初始化')
+    return this.当前清单.区域列表.map((区域) => ({ ...区域 }))
   }
 
   public async 开始片段(
@@ -183,6 +179,7 @@ export class 视频本地存储 {
     let 新片段: 持久视频片段 = { id, 会话ID: this.当前清单.会话ID, 文件名, start, duration, 字节数: 文件.size }
     let 新片段列表 = this.截断片段(this.当前清单.片段列表, start)
     新片段列表.push(新片段)
+    this.当前清单.区域列表 = 按新录制截断追加(this.当前清单.区域列表, start, start + duration)
     this.当前清单.片段列表 = 新片段列表
     this.当前清单.实时波形数据 = [...波形数据]
     this.当前清单.进行中片段 = undefined
@@ -203,12 +200,16 @@ export class 视频本地存储 {
     await this.保存清单()
   }
 
-  public async 保存时间轴(片段列表: 视频片段[], 波形数据: number[]): Promise<void> {
+  public async 保存时间轴(片段列表: 视频片段[], 波形数据: number[], 区域列表: 视频区域[]): Promise<void> {
     if (this.当前清单 === null) throw new Error('本地录制存储尚未初始化')
-    this.当前清单.片段列表 = 片段列表.map(({ url: _url, ...片段 }) => 片段)
-    this.当前清单.实时波形数据 = [...波形数据]
-    this.当前清单.已导出 = false
-    this.当前清单.更新时间 = Date.now()
+    this.当前清单 = 会话清单Schema.parse({
+      ...this.当前清单,
+      片段列表: 片段列表.map(({ url: _url, ...片段 }) => 片段),
+      实时波形数据: 波形数据,
+      区域列表,
+      已导出: false,
+      更新时间: Date.now(),
+    })
     await this.保存清单()
   }
 
@@ -344,16 +345,7 @@ export class 视频本地存储 {
   }
 
   private 创建空清单(): 录制会话清单 {
-    let 时间 = Date.now()
-    return {
-      版本: 1,
-      会话ID: crypto.randomUUID(),
-      创建时间: 时间,
-      更新时间: 时间,
-      已导出: false,
-      片段列表: [],
-      实时波形数据: [],
-    }
+    return 创建空录制会话(crypto.randomUUID(), Date.now())
   }
 
   private 获得根目录(): FileSystemDirectoryHandle {
@@ -363,21 +355,63 @@ export class 视频本地存储 {
 
   private async 保存清单(): Promise<void> {
     if (this.当前清单 === null) return
-    let 会话目录 = await this.获得根目录().getDirectoryHandle(this.当前清单.会话ID, { create: true })
-    let 文件句柄 = await 会话目录.getFileHandle('manifest.json', { create: true })
-    let 可写流 = await 文件句柄.createWritable()
-    await 可写流.write(JSON.stringify(this.当前清单))
-    await 可写流.close()
+    try {
+      let 清单 = 会话清单Schema.parse(this.当前清单)
+      let 会话目录 = await this.获得根目录().getDirectoryHandle(清单.会话ID, { create: true })
+      await this.写入清单文件(会话目录, 'manifest.json', JSON.stringify(清单))
+      this.已保存清单 = 清单
+    } catch (错误) {
+      this.当前清单 = this.已保存清单 === null ? null : 会话清单Schema.parse(this.已保存清单)
+      throw 错误
+    }
+  }
+
+  private async 写入清单文件(目录: FileSystemDirectoryHandle, 文件名: string, 内容: string): Promise<void> {
+    let 可写流 = await (await 目录.getFileHandle(文件名, { create: true })).createWritable()
+    try {
+      await 可写流.write(内容)
+      await 可写流.close()
+    } catch (错误) {
+      try {
+        await 可写流.abort()
+      } catch (_中止错误) {}
+      throw 错误
+    }
   }
 
   private async 读取全部清单(): Promise<录制会话清单[]> {
     let 结果: 录制会话清单[] = []
-    for await (let [_名称, 句柄] of this.获得根目录().entries()) {
+    let 待迁移: { 目录: FileSystemDirectoryHandle; 原文: string; 清单: 录制会话清单; 存在备份: boolean }[] = []
+    for await (let [名称, 句柄] of this.获得根目录().entries()) {
       if (是目录句柄(句柄) === false) continue
-      try {
-        let 文件 = await (await 句柄.getFileHandle('manifest.json')).getFile()
-        结果.push(会话清单Schema.parse(JSON.parse(await 文件.text())))
-      } catch (_错误) {}
+      let 文件 = await (await 句柄.getFileHandle('manifest.json')).getFile()
+      let 原文 = await 文件.text()
+      let 数据 = z.union([会话清单Schema, 旧会话清单Schema]).parse(JSON.parse(原文))
+      if (数据.会话ID !== 名称) throw new Error(`录制会话目录与清单ID不一致：${名称}`)
+      let 存在备份 = false
+      for await (let [文件名] of 句柄.entries()) {
+        if (文件名 !== 'manifest-v1.json') continue
+        let 备份 = await (await 句柄.getFileHandle(文件名)).getFile()
+        let 备份清单 = 旧会话清单Schema.parse(JSON.parse(await 备份.text()))
+        if (备份清单.会话ID !== 名称) throw new Error(`录制备份目录与清单ID不一致：${名称}`)
+        存在备份 = true
+      }
+      switch (数据.版本) {
+        case 1: {
+          let 时长 = Math.max(0, ...数据.片段列表.map((片段) => 片段.start + 片段.duration))
+          let 清单 = 会话清单Schema.parse({ ...数据, 版本: 2, 区域列表: 创建区域(时长) })
+          结果.push(清单)
+          待迁移.push({ 目录: 句柄, 原文, 清单, 存在备份 })
+          break
+        }
+        case 2:
+          结果.push(数据)
+          break
+      }
+    }
+    for (let { 目录, 原文, 清单, 存在备份 } of 待迁移) {
+      if (存在备份 === false) await this.写入清单文件(目录, 'manifest-v1.json', 原文)
+      await this.写入清单文件(目录, 'manifest.json', JSON.stringify(清单))
     }
     return 结果
   }
@@ -391,8 +425,12 @@ export class 视频本地存储 {
       if (文件.size > 0) {
         let { ALL_FORMATS, BlobSource, Input } = await import('mediabunny')
         let 输入 = new Input({ formats: ALL_FORMATS, source: new BlobSource(文件) })
-        let duration = await 输入.computeDuration()
-        输入.dispose()
+        let duration: number
+        try {
+          duration = await 输入.computeDuration()
+        } finally {
+          输入.dispose()
+        }
         if (Number.isFinite(duration) && duration > 0) {
           let 新片段: 持久视频片段 = {
             id: 进行中.id,
@@ -402,7 +440,9 @@ export class 视频本地存储 {
             duration,
             字节数: 文件.size,
           }
+          let 新区域列表 = 按新录制截断追加(this.当前清单.区域列表, 进行中.start, 进行中.start + duration)
           this.当前清单.片段列表 = [...this.截断片段(this.当前清单.片段列表, 进行中.start), 新片段]
+          this.当前清单.区域列表 = 新区域列表
           let 保留波形长度 = Math.floor(进行中.start * 100)
           let 新波形数据 = this.当前清单.实时波形数据.slice(0, 保留波形长度)
           while (新波形数据.length < 保留波形长度) 新波形数据.push(0)
