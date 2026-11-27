@@ -227,9 +227,8 @@
 
 ### 部署与发布追溯
 
-- 网站发布由 `.github/workflows/deploy-pages.yml` 统一执行：普通提交和 PR 仅检查，推送与包版本一致的 `v*` 标签后构建一次并同步 GitHub Pages 与阿里云 OSS。
-- OSS 配置统一放在 `.env/.env.oss-aliyun`，加密通过 `CONFIG_ENCRYPTION` 自选；模板各 OSS 字段显式留空，执行同步时严格校验。加密部署只需 `PROJECT_CONFIG_KEY_FILE` 项目密钥 Secret，不建立独立示例配置文件，也不将 OSS 配置注入浏览器。
-- 本地发布任务只推送版本提交和标签，不再直接上传 OSS；手动同步必须显式确认，默认保留旧资源，删除旧对象需额外 `--delete`。
+- **纯前端网站发布**:
+  - 支持将纯前端应用部署到阿里云 OSS 和 GitHub Pages；发布流程、环境配置与同步机制见 [纯前端网站发布指南](doc/framework/oss-publishing.md)。
 
 - **发布产物源码追溯与 Docker 远程部署**:
   - 关于发布任务中 Git 状态拦截、Docker 自动化安全部署机制、以及手动运维流程（如数据库迁移冲突处理），请参见 [doc/framework/deploy-and-release.md](doc/framework/deploy-and-release.md)。
