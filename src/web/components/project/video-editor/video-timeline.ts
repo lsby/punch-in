@@ -90,10 +90,6 @@ export class 视频时间轴组件 extends 组件基类<发出事件类型, 监�
     this.预览时间标签 = UI.预览时间标签
     this.预览分贝标签 = UI.预览分贝标签
 
-    this.轨道容器.onmouseenter = (): void => {
-      if (this.预览视频 !== null && this.预览窗 !== null) this.预览窗.style.display = 'flex'
-    }
-
     this.轨道容器.onmouseleave = (): void => {
       if (this.预览窗 !== null) this.预览窗.style.display = 'none'
     }
@@ -107,7 +103,11 @@ export class 视频时间轴组件 extends 组件基类<发出事件类型, 监�
     }
 
     let 容器移动逻辑 = (e: MouseEvent): void => {
-      if (this.预览窗 === null || this.轨道容器 === null || this.指针操作 !== null || this.真实时长 <= 0) return
+      if (this.播放列表.length === 0 || this.真实时长 <= 0) {
+        if (this.预览窗 !== null) this.预览窗.style.display = 'none'
+        return
+      }
+      if (this.预览窗 === null || this.轨道容器 === null || this.指针操作 !== null) return
 
       if (this.预览视频 === null) {
         this.预览视频 = 创建元素('video')
@@ -132,9 +132,7 @@ export class 视频时间轴组件 extends 组件基类<发出事件类型, 监�
       if (this.预览时间标签 !== null) this.预览时间标签.textContent = 格式化时间(时间)
 
       let 目标片段 = this.播放列表.find((s) => 时间 >= s.start && 时间 < s.start + s.duration)
-      let 有内容 = 目标片段 !== undefined || (this.播放列表.length === 0 && this.预览视频.src !== '')
-
-      if (有内容) {
+      if (目标片段 !== undefined) {
         if (this.预览分贝标签 !== null && this.峰值数据 !== null && this.全局最大峰值 > 0) {
           let 窗口大小 = 0.1 // 100ms 窗口
           let 半窗口点数 = Math.floor((窗口大小 * 100) / 2)
@@ -154,16 +152,11 @@ export class 视频时间轴组件 extends 组件基类<发出事件类型, 监�
         }
 
         if (!this.是否正在寻求预览) {
-          if (目标片段 !== undefined) {
-            this.是否正在寻求预览 = true
-            if (this.预览视频.src !== 目标片段.url) {
-              this.预览视频.src = 目标片段.url
-            }
-            this.预览视频.currentTime = 时间 - 目标片段.start
-          } else if (this.播放列表.length === 0 && this.预览视频.src !== '') {
-            this.是否正在寻求预览 = true
-            this.预览视频.currentTime = 时间
+          this.是否正在寻求预览 = true
+          if (this.预览视频.src !== 目标片段.url) {
+            this.预览视频.src = 目标片段.url
           }
+          this.预览视频.currentTime = 时间 - 目标片段.start
         }
       } else {
         if (this.预览画布 !== null) {
@@ -296,11 +289,21 @@ export class 视频时间轴组件 extends 组件基类<发出事件类型, 监�
       cancelAnimationFrame(this.动画请求)
       this.动画请求 = null
     }
+    this.清理预览()
+  }
+
+  private 清理预览(): void {
+    if (this.预览窗 !== null) this.预览窗.style.display = 'none'
     if (this.预览视频 !== null) {
-      this.预览视频.src = ''
+      this.预览视频.onseeked = null
+      this.预览视频.removeAttribute('src')
       this.预览视频.load()
       this.预览视频 = null
     }
+    this.是否正在寻求预览 = false
+    this.预览画布?.getContext('2d')?.clearRect(0, 0, this.预览画布.width, this.预览画布.height)
+    if (this.预览时间标签 !== null) this.预览时间标签.textContent = ''
+    if (this.预览分贝标签 !== null) this.预览分贝标签.textContent = ''
   }
 
   private 结束指针操作(): void {
@@ -467,9 +470,8 @@ export class 视频时间轴组件 extends 组件基类<发出事件类型, 监�
         let 视口宽度 = this.轨道容器?.clientWidth ?? 1000
         this.当前缩放 = Math.max(this.默认缩放, 视口宽度 / this.真实时长)
       }
-      this.执行缩放(this.当前缩放)
     }
-    this.触发重绘()
+    this.执行缩放(this.当前缩放)
   }
 
   public 更新实时峰值数据(数据: number[], 样本率: number): void {
@@ -490,6 +492,7 @@ export class 视频时间轴组件 extends 组件基类<发出事件类型, 监�
   }
 
   public 设置播放列表(列表: 视频片段[]): void {
+    this.清理预览()
     this.播放列表 = 列表
   }
 
