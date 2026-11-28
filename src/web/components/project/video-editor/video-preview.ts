@@ -7,6 +7,11 @@ export type { 视频片段 } from './video-editor-media'
 type 发出事件类型 = { 播放状态变化: boolean; 进度变化: number }
 type 监听事件类型 = {}
 
+function 计算局部跳转时间(播放器: HTMLVideoElement, 片段: 视频片段, 全局时间: number): number {
+  let 时长 = Number.isFinite(播放器.duration) ? Math.min(片段.duration, 播放器.duration) : 片段.duration
+  return Math.max(0, Math.min(时长, 全局时间 - 片段.start))
+}
+
 export class 视频预览组件 extends 组件基类<发出事件类型, 监听事件类型> {
   static {
     this.注册组件('lsby-video-preview', this)
@@ -23,6 +28,7 @@ export class 视频预览组件 extends 组件基类<发出事件类型, 监听�
   private 播放列表: 视频片段[] = []
   private 当前播放索引: number = -1
   private 当前全局时间: number = 0
+  private 待跳转时间: number | null = null
 
   private 键盘监听器: (e: KeyboardEvent) => void = (e) => {
     if (e.code === 'Space') {
@@ -116,13 +122,29 @@ export class 视频预览组件 extends 组件基类<发出事件类型, 监听�
       this.派发事件('播放状态变化', false)
     }
 
+    video.onloadedmetadata = (): void => {
+      let 目标时间 = this.待跳转时间
+      let 片段 = this.播放列表[this.当前播放索引]
+      if (目标时间 !== null && 片段 !== undefined) video.currentTime = 计算局部跳转时间(video, 片段, 目标时间)
+    }
+
+    video.onseeked = (): void => {
+      let 目标时间 = this.待跳转时间
+      let 片段 = this.播放列表[this.当前播放索引]
+      if (目标时间 === null || 片段 === undefined || video.readyState < 1 || video.seeking) return
+      let 局部时间 = 计算局部跳转时间(video, 片段, 目标时间)
+      if (Math.abs(video.currentTime - 局部时间) > 0.05) return
+      this.待跳转时间 = null
+      this.派发事件('进度变化', 目标时间)
+    }
+
     video.ontimeupdate = (): void => {
+      if (this.待跳转时间 !== null || video.seeking) return
       if (video.paused && video.srcObject === null) {
         let 当前片段 = this.播放列表[this.当前播放索引]
         if (当前片段 !== undefined) {
-          this.派发事件('进度变化', 当前片段.start + video.currentTime)
-        } else {
-          this.派发事件('进度变化', video.currentTime)
+          this.当前全局时间 = 当前片段.start + video.currentTime
+          this.派发事件('进度变化', this.当前全局时间)
         }
       }
     }
@@ -205,6 +227,10 @@ export class 视频预览组件 extends 组件基类<发出事件类型, 监听�
           this.进度循环ID = null
           return
         }
+        if (this.待跳转时间 !== null || video.seeking) {
+          this.进度循环ID = requestAnimationFrame(循环)
+          return
+        }
         let 当前片段 = this.播放列表[this.当前播放索引]
         if (当前片段 === undefined) {
           this.进度循环ID = requestAnimationFrame(循环)
@@ -237,7 +263,7 @@ export class 视频预览组件 extends 组件基类<发出事件类型, 监听�
         if (命中的片段 !== undefined) {
           // 如果刚刚已经对这个片段发出过跳越指令，由于视频关键帧或浮点数问题可能还没完全爬出这个区间
           // 我们就不再重复发跳越指令，让播放器自然播放完这最后一点点误差时间
-          if (this.上一个跳越的片段 !== 命中的片段 && !video.seeking) {
+          if (this.上一个跳越的片段 !== 命中的片段) {
             this.上一个跳越的片段 = 命中的片段
             this.跳转(命中的片段.end)
           }
@@ -270,14 +296,20 @@ export class 视频预览组件 extends 组件基类<发出事件类型, 监听�
     return last !== undefined ? last.start + last.duration : 0
   }
 
-  public 设置播放列表(列表: 视频片段[]): void {
+  public 设置播放列表(列表: 视频片段[], 当前时间: number = this.当前全局时间): void {
     this.播放列表 = 列表
-    this.跳转(this.当前全局时间)
+    this.跳转(当前时间)
+  }
+
+  public 暂停(): void {
+    this.播放器?.pause()
+    this.停止进度循环()
   }
 
   public 设置视频流(流: MediaStream | null): void {
     void this.log.info('设置视频流')
     if (this.播放器 === null) return
+    this.待跳转时间 = null
     this.停止进度循环()
     this.播放器.pause()
     this.播放器.srcObject = 流
@@ -368,6 +400,8 @@ export class 视频预览组件 extends 组件基类<发出事件类型, 监听�
     this.当前全局时间 = 全局时间
     if (this.播放器 !== null) {
       if (this.播放列表.length === 0) {
+        this.待跳转时间 = null
+        this.当前播放索引 = -1
         this.播放器.src = ''
         this.播放器.load()
         this.更新状态标签(false)
@@ -385,6 +419,7 @@ export class 视频预览组件 extends 组件基类<发出事件类型, 监听�
       if (目标索引 !== -1) {
         let 目标片段 = this.播放列表[目标索引]
         if (目标片段 !== undefined) {
+          this.待跳转时间 = 全局时间
           let 原本在播放 = !this.播放器.paused
 
           if (this.当前播放索引 !== 目标索引 || this.播放器.src !== 目标片段.url) {
@@ -393,8 +428,8 @@ export class 视频预览组件 extends 组件基类<发出事件类型, 监听�
             this.播放器.muted = false
           }
 
-          let 局部时间 = 全局时间 - 目标片段.start
-          this.播放器.currentTime = 局部时间
+          let 局部时间 = 计算局部跳转时间(this.播放器, 目标片段, 全局时间)
+          if (this.播放器.readyState >= 1) this.播放器.currentTime = 局部时间
 
           this.更新状态标签(原本在播放)
           if (原本在播放) {

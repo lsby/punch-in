@@ -5,7 +5,7 @@ import { 绘制刻度尺, 绘制波形 } from './video-timeline-canvas'
 import { 构建时间轴UI } from './video-timeline-ui'
 import { 格式化时间 } from './video-timeline-utils'
 
-type 发出事件类型 = { 进度跳转: number; 区域切换: number }
+type 发出事件类型 = { 进度跳转: number; 区域切换: number; 分割: number }
 type 监听事件类型 = {}
 
 export class 视频时间轴组件 extends 组件基类<发出事件类型, 监听事件类型> {
@@ -20,6 +20,7 @@ export class 视频时间轴组件 extends 组件基类<发出事件类型, 监�
   private 刻度尺画布: HTMLCanvasElement | null = null
   private 波形画布: HTMLCanvasElement | null = null
   private 播放头元素: HTMLElement | null = null
+  private 分割按钮: HTMLButtonElement | null = null
   private 波形加载遮罩: HTMLElement | null = null
   private 预览分贝标签: HTMLElement | null = null
 
@@ -30,6 +31,8 @@ export class 视频时间轴组件 extends 组件基类<发出事件类型, 监�
   private 真实时长: number = 0
   private 当前时间: number = 0
   private 剪辑区域: { start: number; end: number; 保留: boolean }[] = []
+  private 录制起点: number | null = null
+  private 鼠标位置: { x: number; y: number } | null = null
   private 指针操作: {
     id: number
     类型: '进度' | '平移'
@@ -64,6 +67,23 @@ export class 视频时间轴组件 extends 组件基类<发出事件类型, 监�
     this.刻度尺画布 = UI.刻度尺画布
     this.波形画布 = UI.波形画布
     this.播放头元素 = UI.播放头元素
+    this.分割按钮 = UI.分割按钮
+    UI.容器.onpointermove = (事件): void => {
+      if (事件.pointerType !== 'mouse') return
+      this.鼠标位置 = { x: 事件.clientX, y: 事件.clientY }
+      this.更新播放头()
+    }
+    UI.容器.onpointerleave = (): void => {
+      this.鼠标位置 = null
+      this.更新播放头()
+    }
+    UI.分割按钮.onpointerdown = (事件): void => 事件.stopPropagation()
+    UI.分割按钮.onpointerup = (事件): void => 事件.stopPropagation()
+    UI.分割按钮.onmousemove = (事件): void => 事件.stopPropagation()
+    UI.分割按钮.onclick = (事件): void => {
+      事件.stopPropagation()
+      this.派发事件('分割', this.当前时间)
+    }
     this.波形加载遮罩 = UI.波形加载遮罩
     this.预览窗 = UI.预览窗
     this.预览画布 = UI.预览画布
@@ -336,21 +356,30 @@ export class 视频时间轴组件 extends 组件基类<发出事件类型, 监�
   public 设置剪辑区域(区域: { start: number; end: number; 保留: boolean }[]): void {
     this.剪辑区域 = 区域
     this.渲染剪辑区域()
+    this.更新播放头()
+  }
+
+  public 设置录制起点(起点: number | null): void {
+    this.录制起点 = 起点
+    this.渲染剪辑区域()
+    this.更新播放头()
   }
 
   private 渲染剪辑区域(): void {
     if (this.交互层 === null) return
     this.交互层.replaceChildren()
     for (let 区域 of this.剪辑区域) {
+      if (this.录制起点 !== null && 区域.start >= this.录制起点) continue
+      let 结束 = this.录制起点 === null ? 区域.end : Math.min(区域.end, this.录制起点)
       let div = 创建元素('div', {
         style: {
           position: 'absolute',
           left: `${区域.start * this.当前缩放}px`,
-          width: `${(区域.end - 区域.start) * this.当前缩放}px`,
+          width: `${(结束 - 区域.start) * this.当前缩放}px`,
           top: '0',
           height: '100%',
           borderLeft: '1px solid rgba(239, 68, 68, 0.6)',
-          borderRight: '1px solid rgba(239, 68, 68, 0.6)',
+          borderRight: 结束 === 区域.end ? '1px solid rgba(239, 68, 68, 0.6)' : 'none',
           boxSizing: 'border-box',
           pointerEvents: 'none',
         },
@@ -468,10 +497,26 @@ export class 视频时间轴组件 extends 组件基类<发出事件类型, 监�
     if (this.播放头元素 === null) return
     let scrollLeft = this.轨道容器?.scrollLeft ?? 0
     let logicX = this.currentLogicX(scrollLeft)
+    if (this.分割按钮 !== null) {
+      this.分割按钮.disabled =
+        this.录制起点 !== null ||
+        this.剪辑区域.some((区域) => this.当前时间 > 区域.start && this.当前时间 < 区域.end) === false
+      this.分割按钮.style.left = `${logicX}px`
+      let 矩形 = this.轨道容器?.getBoundingClientRect()
+      let 靠近 =
+        this.鼠标位置 !== null &&
+        矩形 !== undefined &&
+        Math.abs(this.鼠标位置.x - 矩形.left - logicX) <= 24 &&
+        this.鼠标位置.y >= 矩形.top &&
+        this.鼠标位置.y <= 矩形.bottom
+      this.分割按钮.dataset['nearPlayhead'] = String(靠近)
+    }
     if (logicX < -10 || logicX > (this.轨道容器?.clientWidth ?? 0) + 10) {
       this.播放头元素.style.display = 'none'
+      if (this.分割按钮 !== null) this.分割按钮.style.visibility = 'hidden'
     } else {
       this.播放头元素.style.display = 'block'
+      if (this.分割按钮 !== null) this.分割按钮.style.visibility = 'visible'
       this.播放头元素.style.transform = `translateX(${logicX}px)`
     }
   }

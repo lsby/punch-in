@@ -1,4 +1,5 @@
 import { 创建元素 } from '../../../global/tools/create-element'
+import { 创建图标 } from '../../general/base/icon'
 
 export type 时间轴UI元素 = {
   容器: HTMLElement
@@ -9,6 +10,7 @@ export type 时间轴UI元素 = {
   刻度尺画布: HTMLCanvasElement
   波形画布: HTMLCanvasElement
   播放头元素: HTMLElement
+  分割按钮: HTMLButtonElement
   波形加载遮罩: HTMLElement
   预览窗: HTMLElement
   预览画布: HTMLCanvasElement
@@ -114,8 +116,37 @@ export function 构建时间轴UI(shadow: ShadowRoot): 时间轴UI元素 {
 
   播放头元素.append(播放头线, 播放头顶)
 
-  波形包裹器.append(波形画布, 播放头元素)
-  画布容器.append(刻度尺画布, 波形包裹器)
+  let 分割按钮 = 创建元素('button', {
+    className: 'timeline-split-button',
+    type: 'button',
+    title: '在播放头处分割',
+    disabled: true,
+    style: {
+      position: 'absolute',
+      top: 'calc(50% + 16px)',
+      left: '50%',
+      transform: 'translate(-50%, -50%)',
+      width: '24px',
+      height: '44px',
+      borderRadius: '999px',
+      border: '1px solid var(--错误前景)',
+      backgroundColor: 'var(--错误颜色)',
+      color: '#fff',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: '0',
+      zIndex: '10',
+      boxShadow: '0 3px 10px var(--深阴影颜色)',
+    },
+  })
+  分割按钮.setAttribute('aria-label', '在播放头处分割')
+  let 剪刀图标 = 创建图标('scissors', 16)
+  剪刀图标.style.transform = 'rotate(-90deg)'
+  分割按钮.append(剪刀图标)
+
+  波形包裹器.append(波形画布)
+  画布容器.append(刻度尺画布, 波形包裹器, 播放头元素)
 
   内容层.append(交互层)
   轨道容器.append(内容层, 画布容器)
@@ -158,6 +189,14 @@ export function 构建时间轴UI(shadow: ShadowRoot): 时间轴UI元素 {
 
   let 全局样式 = 创建元素('style', {
     textContent: `
+      .timeline-split-button { cursor: pointer; opacity: 0; pointer-events: none; transition: background-color 120ms; }
+      .timeline-split-button[data-near-playhead='true'], .timeline-split-button:focus-visible { opacity: 1; pointer-events: auto; }
+      .timeline-split-button:hover:enabled { background-color: var(--错误前景) !important; }
+      .timeline-split-button:focus-visible { outline: 2px solid var(--文字颜色); outline-offset: 3px; }
+      .timeline-split-button:disabled { cursor: default; }
+      @media (hover: none) {
+        .timeline-split-button { opacity: 1; pointer-events: auto; }
+      }
       @keyframes spin {
         from { transform: rotate(0deg); }
         to { transform: rotate(360deg); }
@@ -285,7 +324,7 @@ export function 构建时间轴UI(shadow: ShadowRoot): 时间轴UI元素 {
   预览框.append(预览画布, 预览标签容器)
   预览窗.append(预览框, 预览箭头)
 
-  容器.append(轨道容器, 波形加载遮罩, 预览窗)
+  容器.append(轨道容器, 分割按钮, 波形加载遮罩, 预览窗)
   shadow.append(容器)
 
   return {
@@ -297,6 +336,7 @@ export function 构建时间轴UI(shadow: ShadowRoot): 时间轴UI元素 {
     刻度尺画布,
     波形画布,
     播放头元素,
+    分割按钮,
     波形加载遮罩,
     预览窗,
     预览画布,

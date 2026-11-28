@@ -5,6 +5,7 @@ import { 弹出Electron屏幕选择, 弹出浏览器采集设置 } from './video
 import { 视频音频分析器, 音频轨道来源 } from './video-editor/video-editor-audio'
 import { 视频录制器 } from './video-editor/video-editor-recorder'
 import { 打开自动剪辑配置 } from './video-editor/video-editor-rule-modal'
+import { 创建历史快捷键监听器 } from './video-editor/video-editor-shortcuts'
 import { 创建控制栏, 控制栏按钮集合, 构建编辑器主体 } from './video-editor/video-editor-ui'
 import { 计算匹配片段 } from './video-editor/video-editor-utils'
 import { 显示视频导出面板 } from './video-editor/video-export-dialog'
@@ -52,13 +53,18 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
   private 区域列表: 视频区域[] = []
   private 正在保存剪辑 = false
   private 当前排除片段: { start: number; end: number }[] = []
+  private 历史快捷键监听器 = 创建历史快捷键监听器(
+    (): boolean => this.是否忙碌(),
+    (): Promise<void> => this.执行历史切换(this.历史栈, this.重做栈),
+    (): Promise<void> => this.执行历史切换(this.重做栈, this.历史栈),
+  )
 
   private 是否忙碌(): boolean {
     return this.录制器.是否忙碌() || this.正在保存剪辑 || this.录制启动任务 !== null
   }
 
-  private 保存历史(): void {
-    this.历史栈.push(this.创建历史状态())
+  private 保存历史(状态: 历史状态): void {
+    this.历史栈.push(状态)
     this.重做栈 = []
     this.限制历史内存()
   }
@@ -85,26 +91,27 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
   }
 
   private 应用状态(状态: 编辑器状态): void {
+    this.预览组件?.暂停()
     this.区域列表 = structuredClone(状态.区域列表)
     this.录制器.切片列表 = 状态.切片列表
     this.录制器.实时波形数据 = 状态.实时波形数据
-    this.预览组件?.设置播放列表(this.录制器.切片列表)
+    this.预览组件?.设置播放列表(this.录制器.切片列表, 状态.当前时间)
     this.时间轴组件?.设置播放列表(this.录制器.切片列表)
     this.时间轴组件?.设置峰值数据(this.录制器.实时波形数据, 100, false)
     this.重新计算排除片段()
 
-    this.预览组件?.跳转(状态.当前时间)
     this.时间轴组件?.同步进度(状态.当前时间)
   }
 
   private async 执行历史切换(来源: 历史状态[], 目标: 历史状态[]): Promise<void> {
     let 状态 = 来源.at(-1)
-    if (状态 === undefined || this.正在保存剪辑) return
+    if (状态 === undefined || this.是否忙碌()) return
+    let 切换前状态 = this.创建历史状态()
     this.正在保存剪辑 = true
     try {
       let 波形 = Array.from(状态.实时波形数据)
       await this.本地存储.保存时间轴(状态.切片列表, 波形, 状态.区域列表)
-      目标.push(this.创建历史状态())
+      目标.push(切换前状态)
       来源.pop()
       this.应用状态({ ...状态, 实时波形数据: 波形 })
       this.限制历史内存()
@@ -124,10 +131,11 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
   private async 修改剪辑(新区域: 视频区域[]): Promise<void> {
     if (this.是否忙碌()) throw new Error('请等待录制或保存完成')
     if (JSON.stringify(新区域) === JSON.stringify(this.区域列表)) return
+    let 修改前状态 = this.创建历史状态()
     this.正在保存剪辑 = true
     try {
       await this.本地存储.保存时间轴(this.录制器.切片列表, this.录制器.实时波形数据, 新区域)
-      this.保存历史()
+      this.保存历史(修改前状态)
       this.区域列表 = 新区域
       this.重新计算排除片段()
     } finally {
@@ -178,13 +186,13 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
       }
     }
 
-    按钮集.分割按钮.onclick = async (): Promise<void> => {
+    this.时间轴组件.监听发出事件('分割', async (事件): Promise<void> => {
       try {
-        await this.修改剪辑(切分区域(this.区域列表, this.时间轴组件?.获取当前时间() ?? 0))
+        await this.修改剪辑(切分区域(this.区域列表, 事件.detail))
       } catch (错误) {
         alert(`分割失败：${String(错误)}`)
       }
-    }
+    })
     按钮集.自动剪辑按钮.onclick = async (): Promise<void> => {
       if (this.是否忙碌()) return
       await 打开自动剪辑配置(async (配置): Promise<void> => {
@@ -322,15 +330,18 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
 
     // 事件联动
     this.预览组件.监听发出事件('进度变化', async (e): Promise<void> => {
+      if (this.正在保存剪辑 || this.录制器.获得阶段() !== '空闲') return
       this.时间轴组件?.同步进度(e.detail)
     })
 
     this.时间轴组件.监听发出事件('进度跳转', async (e): Promise<void> => {
       this.预览组件?.跳转(e.detail)
     })
+    window.addEventListener('keydown', this.历史快捷键监听器)
   }
 
   protected override async 当卸载时(): Promise<void> {
+    window.removeEventListener('keydown', this.历史快捷键监听器)
     if (this.存储刷新定时器 !== null) clearInterval(this.存储刷新定时器)
     this.存储刷新定时器 = null
     try {
@@ -342,7 +353,7 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
 
   private async 开始当前录制(按钮集: 控制栏按钮集合): Promise<void> {
     let 录制起点 = this.时间轴组件?.获取当前时间() ?? 0
-    let 录制前状态 = this.创建历史状态()
+    let 录制前状态 = { ...this.创建历史状态(), 当前时间: 录制起点 }
     按钮集.录制按钮.disabled = true
     按钮集.录制按钮.textContent = '正在启动'
     try {
@@ -361,6 +372,7 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
           this.时间轴组件?.同步进度(当前时间)
         },
         录制完成: async (新切片列表, 波形数据, 结束时间): Promise<void> => {
+          this.时间轴组件?.设置录制起点(null)
           this.是否已暂停录制 = true
           this.预览组件?.设置视频流(null)
           this.预览组件?.设置播放列表(新切片列表)
@@ -373,10 +385,12 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
           await this.清理未引用片段()
         },
         录制错误: (错误): void => {
+          this.时间轴组件?.设置录制起点(null)
           this.设置录制按钮状态(false)
           alert(`录制失败: ${错误.message}`)
         },
       })
+      this.时间轴组件?.设置录制起点(录制起点)
       this.历史栈.push(录制前状态)
       this.重做栈 = []
       this.限制历史内存()

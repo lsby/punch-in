@@ -14,6 +14,7 @@ export type 图标名称 =
   | 'file'
   | 'upload-cloud'
   | 'chevron-down'
+  | 'scissors'
 
 let 路径映射: Record<图标名称, string[]> = {
   close: ['M6 6l12 12M18 6L6 18'],
@@ -29,6 +30,13 @@ let 路径映射: Record<图标名称, string[]> = {
   file: ['M13 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V9z', 'M13 2v7h7'],
   'upload-cloud': ['M4 15a7 7 0 1111.7-5.2H17a4 4 0 010 8h-2', 'M12 12v9', 'M8 16l4-4 4 4'],
   'chevron-down': ['M6 9l6 6 6-6'],
+  scissors: [
+    'M6 3a3 3 0 110 6 3 3 0 010-6z',
+    'M6 15a3 3 0 110 6 3 3 0 010-6z',
+    'M8.12 8.12L20 20',
+    'M14 10L20 4',
+    'M8.12 15.88L12 12',
+  ],
 }
 
 export function 创建图标(名称: 图标名称, 尺寸: number = 18): SVGSVGElement {

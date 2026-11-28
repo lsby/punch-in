@@ -7,7 +7,6 @@ export type 控制栏按钮集合 = {
   撤销按钮: HTMLButtonElement
   重做按钮: HTMLButtonElement
   切换混音器按钮: HTMLButtonElement
-  分割按钮: HTMLButtonElement
   自动剪辑按钮: HTMLButtonElement
   导出按钮: HTMLButtonElement
   存储按钮: HTMLButtonElement
@@ -68,8 +67,9 @@ export function 创建控制栏(判断是否正在录制: () => boolean): 控制
 
   let 撤销按钮 = 创建工具按钮('撤销')
   let 重做按钮 = 创建工具按钮('重做')
+  撤销按钮.title = '撤销（Ctrl+Z / Cmd+Z）'
+  重做按钮.title = '重做（Ctrl+Shift+Z / Cmd+Shift+Z / Ctrl+Y）'
   let 切换混音器按钮 = 创建工具按钮('混音器')
-  let 分割按钮 = 创建工具按钮('在播放头处分割')
   let 自动剪辑按钮 = 创建工具按钮('自动剪辑…')
   let 存储按钮 = 创建工具按钮('本地存储')
   存储按钮.className = 'storage-button'
@@ -128,7 +128,6 @@ export function 创建控制栏(判断是否正在录制: () => boolean): 控制
     重做按钮,
     选择屏幕按钮,
     切换混音器按钮,
-    分割按钮,
     自动剪辑按钮,
     存储按钮,
     导出按钮,
@@ -141,7 +140,6 @@ export function 创建控制栏(判断是否正在录制: () => boolean): 控制
     撤销按钮,
     重做按钮,
     切换混音器按钮,
-    分割按钮,
     自动剪辑按钮,
     存储按钮,
     导出按钮,
