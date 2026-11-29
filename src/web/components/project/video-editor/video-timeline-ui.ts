@@ -225,16 +225,16 @@ export function 构建时间轴UI(shadow: ShadowRoot): 时间轴UI元素 {
 
   let 预览窗 = 创建元素('div', {
     style: {
-      position: 'absolute',
-      bottom: 'calc(100% + 16px)',
+      position: 'fixed',
+      top: '0',
       left: '0',
+      width: '182px',
+      maxWidth: 'calc(100% - 16px)',
       display: 'none',
       flexDirection: 'column',
       alignItems: 'center',
       pointerEvents: 'none',
       zIndex: '1000',
-      transform: 'translateX(-50%)',
-      transition: 'opacity 0.2s, transform 0.2s',
       filter: 'drop-shadow(0 12px 24px rgba(0, 0, 0, 0.5))',
     },
   })
@@ -247,8 +247,10 @@ export function 构建时间轴UI(shadow: ShadowRoot): 时间轴UI元素 {
       backgroundColor: 'rgba(20, 23, 28, 0.8)',
       backdropFilter: 'blur(16px)',
       position: 'relative',
-      width: '180px',
-      height: '101px', // 16:9
+      width: '100%',
+      boxSizing: 'border-box',
+      aspectRatio: '180 / 101',
+      maxHeight: 'calc(100dvh - 32px)',
       display: 'flex',
       flexDirection: 'column',
     },

@@ -3,7 +3,7 @@ import { 创建元素 } from '../../../global/tools/create-element'
 import { 视频片段 } from './video-preview'
 import { 绘制刻度尺, 绘制波形 } from './video-timeline-canvas'
 import { 构建时间轴UI } from './video-timeline-ui'
-import { 格式化时间 } from './video-timeline-utils'
+import { 定位预览窗, 格式化时间 } from './video-timeline-utils'
 
 type 发出事件类型 = { 进度跳转: number; 区域切换: number; 分割: number }
 type 监听事件类型 = {}
@@ -41,7 +41,13 @@ export class 视频时间轴组件 extends 组件基类<发出事件类型, 监�
     起始滚动: number
     已拖动: boolean
   } | null = null
-  private 窗口尺寸变化 = (): void => this.调整画布尺寸()
+  private 隐藏预览窗 = (): void => {
+    if (this.预览窗 !== null) this.预览窗.style.display = 'none'
+  }
+  private 窗口尺寸变化 = (): void => {
+    this.隐藏预览窗()
+    this.调整画布尺寸()
+  }
   private 全局最大峰值: number = 0
   private 已处理实时峰值数: number = 0
 
@@ -127,7 +133,7 @@ export class 视频时间轴组件 extends 组件基类<发出事件类型, 监�
       let 容器矩形 = this.轨道容器.getBoundingClientRect()
       let 时间 = 获取当前时间(e)
 
-      this.预览窗.style.left = `${e.clientX - 容器矩形.left}px`
+      定位预览窗(this.预览窗, e.clientX, 容器矩形)
 
       if (this.预览时间标签 !== null) this.预览时间标签.textContent = 格式化时间(时间)
 
@@ -273,6 +279,7 @@ export class 视频时间轴组件 extends 组件基类<发出事件类型, 监�
     })
     this.观察器.observe(this.轨道容器)
     window.addEventListener('resize', this.窗口尺寸变化)
+    window.addEventListener('scroll', this.隐藏预览窗, true)
 
     // 立即触发一次重绘，确保初始化时可见
     this.调整画布尺寸()
@@ -285,6 +292,7 @@ export class 视频时间轴组件 extends 组件基类<发出事件类型, 监�
     }
     this.结束指针操作()
     window.removeEventListener('resize', this.窗口尺寸变化)
+    window.removeEventListener('scroll', this.隐藏预览窗, true)
     if (this.动画请求 !== null) {
       cancelAnimationFrame(this.动画请求)
       this.动画请求 = null
