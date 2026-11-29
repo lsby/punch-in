@@ -199,7 +199,7 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
         let 峰值 = this.录制器.实时波形数据
         let 时长 = this.区域列表.at(-1)?.end ?? 0
         let 匹配 = 计算匹配片段(时长, 峰值, 100, 配置)
-        await this.修改剪辑(设置区域状态(this.区域列表, 匹配, 配置.行为 === '保留'))
+        await this.修改剪辑(设置区域状态(this.区域列表, 匹配, false))
       })
     }
 

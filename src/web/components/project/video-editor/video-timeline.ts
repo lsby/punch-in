@@ -516,10 +516,10 @@ export class 视频时间轴组件 extends 组件基类<发出事件类型, 监�
     }
     if (logicX < -10 || logicX > (this.轨道容器?.clientWidth ?? 0) + 10) {
       this.播放头元素.style.display = 'none'
-      if (this.分割按钮 !== null) this.分割按钮.style.visibility = 'hidden'
+      if (this.分割按钮 !== null) this.分割按钮.style.display = 'none'
     } else {
       this.播放头元素.style.display = 'block'
-      if (this.分割按钮 !== null) this.分割按钮.style.visibility = 'visible'
+      if (this.分割按钮 !== null) this.分割按钮.style.display = 'flex'
       this.播放头元素.style.transform = `translateX(${logicX}px)`
     }
   }
