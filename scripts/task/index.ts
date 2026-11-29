@@ -13,6 +13,7 @@ import { 构建任务表 } from './taskfile/taskfile-build'
 import { 数据库任务表 } from './taskfile/taskfile-db'
 import { 开发任务表 } from './taskfile/taskfile-dev'
 import { 外挂LFS任务表 } from './taskfile/taskfile-external-lfs'
+import { 文件任务表 } from './taskfile/taskfile-files'
 import { 生成任务表 } from './taskfile/taskfile-generate'
 import { 质量任务表 } from './taskfile/taskfile-quality'
 import { 发布任务表 } from './taskfile/taskfile-release'
@@ -27,6 +28,7 @@ let 任务表 = 定义任务({
   ...数据库任务表,
   ...开发任务表,
   ...外挂LFS任务表,
+  ...文件任务表,
   ...测试任务表,
   ...发布任务表,
 })
@@ -47,6 +49,7 @@ function 获得详细说明(任务名称: string, 任务: 任务配置): string 
   let 说明组 = [任务.详细说明 ?? `执行“${任务.说明}”任务。`, `前置任务：${依赖说明}。`]
   if (任务.环境文件 !== undefined) 说明组.push(`环境文件：${任务.环境文件}。`)
   if (任务.传递参数 === true) 说明组.push('支持在第二个 -- 后传递任务参数。')
+  if (任务.参数传递目标 !== undefined) 说明组.push(`任务参数转发至依赖：${任务.参数传递目标}。`)
   if (任务.准备运行 !== undefined) 说明组.push('正式执行前会集中收集运行选项，可使用 --prepare-only 仅完成准备。')
   说明组.push(`执行：npm run task -- ${任务名称}`)
   return 说明组.join('\n')
