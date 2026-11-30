@@ -1,5 +1,7 @@
 import {
   ALL_FORMATS,
+  AudioSampleSink,
+  AudioSampleSource,
   BlobSource,
   EncodedAudioPacketSource,
   EncodedPacket,
@@ -15,13 +17,15 @@ import {
   canEncodeAudio,
   canEncodeVideo,
 } from 'mediabunny'
+import { 音量调整, 音量调整列表Schema } from '../../../../model/video-editing/audio-normalization'
 import { 视频片段 } from './video-editor-media'
 import { 减去片段 } from './video-editor-utils'
+import { 写入归一化音频范围, 写入音频包范围 } from './video-exporter-audio'
 import { 对齐并合并保留范围 } from './video-exporter-range'
 import { 视频本地存储 } from './video-storage'
 
 export type 导出进度 = { 进度: number; 阶段: string }
-export type 导出配置 = { 文件名: string; 进度回调?: (进度: 导出进度) => void }
+export type 导出配置 = { 文件名: string; 进度回调?: (进度: 导出进度) => void; 音量调整?: 音量调整[] }
 export type 时间范围 = { start: number; end: number }
 export type 录制文件结果 = { id: string; 文件名: string; duration: number; 字节数: number; 警告: Error | null }
 
@@ -223,6 +227,8 @@ export class 视频导出器 {
   public async 导出MP4(切片列表: 视频片段[], 排除片段列表: 时间范围[], 配置: 导出配置): Promise<void> {
     if (切片列表.length === 0) throw new Error('没有可以导出的片段')
     if (this.正在导出) throw new Error('已有导出任务正在进行')
+    let 已校验调整 = 配置.音量调整 === undefined ? undefined : 音量调整列表Schema.parse(配置.音量调整)
+    let 调整列表 = 已校验调整?.length === 0 ? undefined : 已校验调整
     this.正在导出 = true
     let 文件句柄: FileSystemFileHandle | null
     try {
@@ -240,7 +246,24 @@ export class 视频导出器 {
       配置.进度回调?.({ 进度: 0.04, 阶段: '正在分析录制片段' })
       if (轨道信息.视频编码 === null) throw new Error('未发现有效的视频轨道')
       let 视频源 = new EncodedVideoPacketSource(轨道信息.视频编码)
-      let 音频源 = 轨道信息.音频编码 === null ? null : new EncodedAudioPacketSource(轨道信息.音频编码)
+      let 音频包源 =
+        调整列表 !== undefined || 轨道信息.音频编码 === null ? null : new EncodedAudioPacketSource(轨道信息.音频编码)
+      let 归一化音频源 =
+        调整列表 === undefined || 轨道信息.音频配置 === null
+          ? null
+          : new AudioSampleSource({ codec: 'aac', quality: new Quality({ bitrate: 128_000, bitrateMode: 'variable' }) })
+      if (
+        归一化音频源 !== null &&
+        轨道信息.音频配置 !== null &&
+        (await canEncodeAudio('aac', {
+          numberOfChannels: 轨道信息.音频配置.numberOfChannels,
+          sampleRate: 轨道信息.音频配置.sampleRate,
+          quality: new Quality({ bitrate: 128_000, bitrateMode: 'variable' }),
+        })) === false
+      ) {
+        throw new Error('当前浏览器不支持将归一化音频编码为 AAC')
+      }
+      let 音频源 = 归一化音频源 ?? 音频包源
       输出 = new Output({
         format: new Mp4OutputFormat({ fastStart: false }),
         target: new StreamTarget(this.本地存储.创建导出可写流(临时文件名), { chunked: true }),
@@ -261,13 +284,20 @@ export class 视频导出器 {
           let 音频轨道 = await 输入.getPrimaryAudioTrack()
           let 视频Sink = new EncodedPacketSink(视频轨道)
           let 音频Sink = 音频轨道 === null ? null : new EncodedPacketSink(音频轨道)
+          if (归一化音频源 !== null && 音频轨道 !== null && (await 音频轨道.canDecode()) === false)
+            throw new Error('当前浏览器无法解码录制音频，无法导出归一化音频')
           let 视频配置 = await 视频轨道.getDecoderConfig()
           let 音频配置 = 音频轨道 === null ? null : await 音频轨道.getDecoderConfig()
           let 已发送视频配置 = false
           let 已发送音频配置 = false
           let 片段结束时间 = 片段.start + 片段.duration
           let 保留范围列表 = 减去片段([{ start: 片段.start, end: 片段结束时间 }], 实际排除片段列表)
-          let 可封装范围列表 = await 对齐并合并保留范围(片段, 保留范围列表, 视频Sink, 音频Sink)
+          let 可封装范围列表 = await 对齐并合并保留范围(
+            片段,
+            保留范围列表,
+            视频Sink,
+            调整列表 === undefined ? 音频Sink : null,
+          )
           for (let 可封装范围 of 可封装范围列表) {
             let 当前工作量 = Math.max(0, 可封装范围.end - 可封装范围.start)
             let 本次输出时间 = 输出时间
@@ -283,17 +313,25 @@ export class 视频导出器 {
                 已发送视频配置,
                 (已处理范围): void => this.报告封装进度(配置, 已处理工作量 + 已处理范围, 总工作量),
               ),
-              音频Sink === null || 音频源 === null
-                ? Promise.resolve(false)
-                : this.写入音频范围(
-                    音频Sink,
-                    音频源,
-                    可封装范围.start,
-                    可封装范围.end,
-                    本次输出时间,
-                    音频配置,
-                    已发送音频配置,
-                  ),
+              归一化音频源 !== null && 轨道信息.音频配置 !== null && 调整列表 !== undefined
+                ? 写入归一化音频范围(
+                    音频轨道 === null ? null : new AudioSampleSink(音频轨道),
+                    归一化音频源,
+                    { start: 可封装范围.start, end: 可封装范围.end, 输出起点: 本次输出时间, 时间轴起点: 片段.start },
+                    轨道信息.音频配置,
+                    调整列表,
+                  )
+                : 音频Sink === null || 音频包源 === null
+                  ? Promise.resolve(false)
+                  : 写入音频包范围(
+                      音频Sink,
+                      音频包源,
+                      可封装范围.start,
+                      可封装范围.end,
+                      本次输出时间,
+                      音频配置,
+                      已发送音频配置,
+                    ),
             ])
             if (发送了视频配置) 已发送视频配置 = true
             if (发送了音频配置) 已发送音频配置 = true
@@ -449,30 +487,6 @@ export class 视频导出器 {
       let meta = 已发送配置 || 发送了配置 || 配置 === null ? undefined : { decoderConfig: 配置 }
       await source.add(新包, meta)
       报告进度(Math.max(0, Math.min(终点 - 起点, 包.timestamp + 包.duration - 起点)))
-      if (meta !== undefined) 发送了配置 = true
-    }
-    return 发送了配置
-  }
-
-  private async 写入音频范围(
-    sink: EncodedPacketSink,
-    source: EncodedAudioPacketSource,
-    起点: number,
-    终点: number,
-    输出起点: number,
-    配置: AudioDecoderConfig | null,
-    已发送配置: boolean,
-  ): Promise<boolean> {
-    let 起始包 = await sink.getPacket(起点)
-    if (起始包 === null) 起始包 = await sink.getFirstPacket()
-    if (起始包 === null) return false
-    let 发送了配置 = false
-    for await (let 包 of sink.packets(起始包)) {
-      if (包.timestamp >= 终点) break
-      if (包.timestamp < 起点 - 0.000_001 || 包.timestamp + 包.duration > 终点 + 0.000_001) continue
-      let 新包 = new EncodedPacket(包.data, 包.type, 输出起点 + 包.timestamp - 起点, 包.duration)
-      let meta = 已发送配置 || 发送了配置 || 配置 === null ? undefined : { decoderConfig: 配置 }
-      await source.add(新包, meta)
       if (meta !== undefined) 发送了配置 = true
     }
     return 发送了配置

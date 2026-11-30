@@ -34,7 +34,7 @@ export async function 显示视频导出面板(执行导出: (配置: 导出配�
     })
     说明容器.innerHTML = `
       <div style="color: #60a5fa; font-weight: bold; margin-bottom: 4px;">原画导出</div>
-      <div style="color: #9ca3af;">全程直接封装原始音视频，不进行转码。</div>
+      <div style="color: #9ca3af;">视频直接封装原始画面。应用声音归一化时，音频调整音量后重新编码；其余情况直接封装原始音频。</div>
       <div style="color: #9ca3af;">裁剪起点会向前对齐到关键帧；无法安全对齐时保留整个片段，确保能够导出。</div>
     `
 

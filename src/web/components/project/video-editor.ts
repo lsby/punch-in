@@ -1,31 +1,26 @@
+import { 音量调整 } from '../../../model/video-editing/audio-normalization'
 import { 切分区域, 视频区域, 计算排除, 设置区域状态 } from '../../../model/video-editing/video-regions'
 import { 组件基类 } from '../../base/base'
 import { 视频混音器组件 } from './video-editor/video-audio-mixer'
 import { 弹出Electron屏幕选择, 弹出浏览器采集设置 } from './video-editor/video-capture-dialog'
 import { 视频音频分析器, 音频轨道来源 } from './video-editor/video-editor-audio'
+import { 历史状态, 编辑器状态, 限制历史内存 } from './video-editor/video-editor-history'
 import { 视频录制器 } from './video-editor/video-editor-recorder'
 import { 打开自动剪辑配置 } from './video-editor/video-editor-rule-modal'
 import { 创建历史快捷键监听器 } from './video-editor/video-editor-shortcuts'
-import { 创建控制栏, 控制栏按钮集合, 构建编辑器主体 } from './video-editor/video-editor-ui'
+import { 创建控制栏, 控制栏按钮集合, 构建编辑器主体, 设置录制按钮状态 } from './video-editor/video-editor-ui'
 import { 计算匹配片段 } from './video-editor/video-editor-utils'
 import { 显示视频导出面板 } from './video-editor/video-export-dialog'
-import { 视频片段, 视频预览组件 } from './video-editor/video-preview'
+import { 分析归一化 } from './video-editor/video-normalize-audio'
+import { 打开声音归一化 } from './video-editor/video-normalize-dialog'
+import { 视频预览组件 } from './video-editor/video-preview'
 import { 视频本地存储 } from './video-editor/video-storage'
-import { 显示存储管理面板, 格式化字节数, 格式化时长, 计算可录制秒数 } from './video-editor/video-storage-panel'
+import { 显示存储管理面板 } from './video-editor/video-storage-panel'
+import { 视频存储状态 } from './video-editor/video-storage-status'
 import { 视频时间轴组件 } from './video-editor/video-timeline'
 
 type 发出事件类型 = {}
 type 监听事件类型 = {}
-type 编辑器状态 = { 切片列表: 视频片段[]; 实时波形数据: number[]; 区域列表: 视频区域[]; 当前时间: number }
-type 历史状态 = {
-  切片列表: 视频片段[]
-  实时波形数据: Float32Array<ArrayBuffer>
-  区域列表: 视频区域[]
-  当前时间: number
-}
-
-let 最大历史内存字节数 = 32 * 1024 * 1024
-
 export class 视频剪辑页面组件 extends 组件基类<发出事件类型, 监听事件类型> {
   static {
     this.注册组件('lsby-video-editor', this)
@@ -41,16 +36,17 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
   private 本地存储 = new 视频本地存储()
   private 录制器 = new 视频录制器(this.本地存储)
   private 音频分析器 = new 视频音频分析器()
+  private 存储状态 = new 视频存储状态(this.本地存储, this.录制器)
   private 控制栏按钮: 控制栏按钮集合 | null = null
   private 存储刷新定时器: number | null = null
-  private 正在执行空间保护 = false
-  private 已提示空间不足 = false
   private 录制启动任务: Promise<void> | null = null
   private 是否已暂停录制 = false
 
   private 历史栈: 历史状态[] = []
   private 重做栈: 历史状态[] = []
   private 区域列表: 视频区域[] = []
+  private 音量调整: 音量调整[] = []
+  private 试听原声 = false
   private 正在保存剪辑 = false
   private 当前排除片段: { start: number; end: number }[] = []
   private 历史快捷键监听器 = 创建历史快捷键监听器(
@@ -74,25 +70,20 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
       切片列表: structuredClone(this.录制器.切片列表),
       实时波形数据: Float32Array.from(this.录制器.实时波形数据),
       区域列表: structuredClone(this.区域列表),
+      音量调整: structuredClone(this.音量调整),
       当前时间: this.时间轴组件?.获取当前时间() ?? 0,
     }
   }
 
   private 限制历史内存(): void {
-    while (this.历史栈.length + this.重做栈.length > 50 || this.计算历史内存() > 最大历史内存字节数) {
-      if (this.历史栈.length > 0) this.历史栈.shift()
-      else if (this.重做栈.length > 0) this.重做栈.shift()
-      else break
-    }
-  }
-
-  private 计算历史内存(): number {
-    return [...this.历史栈, ...this.重做栈].reduce((总数, 状态) => 总数 + 状态.实时波形数据.byteLength, 0)
+    限制历史内存(this.历史栈, this.重做栈)
   }
 
   private 应用状态(状态: 编辑器状态): void {
     this.预览组件?.暂停()
     this.区域列表 = structuredClone(状态.区域列表)
+    this.音量调整 = structuredClone(状态.音量调整)
+    this.更新归一化试听()
     this.录制器.切片列表 = 状态.切片列表
     this.录制器.实时波形数据 = 状态.实时波形数据
     this.预览组件?.设置播放列表(this.录制器.切片列表, 状态.当前时间)
@@ -110,7 +101,7 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
     this.正在保存剪辑 = true
     try {
       let 波形 = Array.from(状态.实时波形数据)
-      await this.本地存储.保存时间轴(状态.切片列表, 波形, 状态.区域列表)
+      await this.本地存储.保存时间轴(状态.切片列表, 波形, 状态.区域列表, 状态.音量调整)
       目标.push(切换前状态)
       来源.pop()
       this.应用状态({ ...状态, 实时波形数据: 波形 })
@@ -134,7 +125,7 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
     let 修改前状态 = this.创建历史状态()
     this.正在保存剪辑 = true
     try {
-      await this.本地存储.保存时间轴(this.录制器.切片列表, this.录制器.实时波形数据, 新区域)
+      await this.本地存储.保存时间轴(this.录制器.切片列表, this.录制器.实时波形数据, 新区域, this.音量调整)
       this.保存历史(修改前状态)
       this.区域列表 = 新区域
       this.重新计算排除片段()
@@ -167,6 +158,7 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
       切片列表: 恢复状态.片段列表,
       实时波形数据: 恢复状态.实时波形数据,
       区域列表: 恢复状态.区域列表,
+      音量调整: 恢复状态.音量调整,
       当前时间: 恢复状态.片段列表.reduce((结束, 片段) => Math.max(结束, 片段.start + 片段.duration), 0),
     })
     if (恢复状态.恢复提示 !== null) alert(恢复状态.恢复提示)
@@ -177,6 +169,32 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
     }, 10_000)
 
     // ── 事件绑定 ──
+
+    按钮集.声音归一化按钮.onclick = async (): Promise<void> => {
+      if (this.是否忙碌()) return
+      await 打开声音归一化(this.音量调整.length > 0, async (恢复原声, 更新进度): Promise<void> => {
+        if (this.是否忙碌()) throw new Error('请等待录制或保存完成')
+        this.正在保存剪辑 = true
+        this.预览组件?.暂停()
+        let 原状态 = this.创建历史状态()
+        try {
+          let 调整 = 恢复原声 ? [] : await 分析归一化(this.录制器.切片列表, this.区域列表, 更新进度)
+          if (恢复原声 === false && 调整.length === 0) throw new Error('没有可归一化的保留音频')
+          await this.本地存储.保存时间轴(this.录制器.切片列表, this.录制器.实时波形数据, this.区域列表, 调整)
+          this.保存历史(原状态)
+          this.音量调整 = 调整
+          this.试听原声 = false
+          this.更新归一化试听()
+        } finally {
+          this.正在保存剪辑 = false
+        }
+      })
+    }
+    按钮集.原声试听按钮.onclick = (): void => {
+      if (this.是否忙碌()) return
+      this.试听原声 = this.试听原声 === false
+      this.更新归一化试听()
+    }
 
     按钮集.切换混音器按钮.onclick = (): void => {
       if (混音器包装.style.display === 'none') {
@@ -220,7 +238,7 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
           this.录制器.切片列表 = []
           this.录制器.实时波形数据 = []
           this.录制器.重置视频码率()
-          this.应用状态({ 切片列表: [], 实时波形数据: [], 区域列表: [], 当前时间: 0 })
+          this.应用状态({ 切片列表: [], 实时波形数据: [], 区域列表: [], 音量调整: [], 当前时间: 0 })
           await this.刷新存储状态()
         },
       })
@@ -379,6 +397,8 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
           this.时间轴组件?.设置播放列表(新切片列表)
           this.时间轴组件?.设置峰值数据(波形数据, 100, false)
           this.区域列表 = this.本地存储.获得剪辑区域()
+          this.音量调整 = this.本地存储.获得音量调整()
+          this.更新归一化试听()
           this.重新计算排除片段()
           this.时间轴组件?.同步进度(结束时间)
           this.预览组件?.跳转(结束时间)
@@ -475,46 +495,15 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
   }
 
   private 设置录制按钮状态(正在录制: boolean): void {
-    let 按钮 = this.控制栏按钮?.录制按钮
-    if (按钮 === undefined) return
-    按钮.disabled = false
-    按钮.textContent = 正在录制 ? '暂停录制' : this.是否已暂停录制 && this.当前媒体流 !== null ? '继续录制' : '开始录制'
-    按钮.style.backgroundColor = 正在录制 ? '#4b5563' : '#dc2626'
-    按钮.style.borderColor = 正在录制 ? '#6b7280' : '#ef4444'
-    按钮.style.animation = 正在录制 ? 'pulse 1.5s infinite' : 'none'
-    按钮.style.boxShadow = 正在录制 ? 'none' : '0 2px 4px rgba(0,0,0,0.2)'
+    设置录制按钮状态(this.控制栏按钮?.录制按钮, 正在录制, this.是否已暂停录制 && this.当前媒体流 !== null)
   }
 
   private async 刷新存储状态(): Promise<void> {
-    let 按钮 = this.控制栏按钮?.存储按钮
-    if (按钮 === undefined) return
-    try {
-      let 统计 = await this.本地存储.获得统计()
-      if (this.当前媒体流 === null) {
-        按钮.textContent = `本地 ${格式化字节数(统计.录制字节数)} · 尚未选择屏幕`
-        按钮.title = 按钮.textContent
-        return
-      }
-      let 可录秒数 = 计算可录制秒数(统计, this.录制器.获得预计每秒字节数())
-      按钮.textContent = `本地 ${格式化字节数(统计.录制字节数)} · 可录 ${格式化时长(可录秒数)}`
-      按钮.title = 按钮.textContent
-      if (this.录制器.是否正在录制() && 可录秒数 <= 120 && this.正在执行空间保护 === false) {
-        this.正在执行空间保护 = true
-        try {
-          alert('本地存储空间预计不足 2 分钟，录制将安全暂停')
-          await this.录制器.停止()
-          this.设置录制按钮状态(false)
-        } finally {
-          this.正在执行空间保护 = false
-        }
-      } else if (this.录制器.是否正在录制() && 可录秒数 <= 600 && this.已提示空间不足 === false) {
-        this.已提示空间不足 = true
-        alert('本地存储空间预计不足 10 分钟，请及时暂停并清理或导出录制')
-      } else if (可录秒数 > 600) this.已提示空间不足 = false
-    } catch (错误) {
-      按钮.textContent = '本地存储状态不可用'
-      console.error('读取本地存储状态失败', 错误)
-    }
+    await this.存储状态.刷新(
+      this.控制栏按钮?.存储按钮,
+      () => this.当前媒体流 !== null,
+      () => this.设置录制按钮状态(false),
+    )
   }
 
   private async 清理未引用片段(): Promise<void> {
@@ -529,8 +518,16 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
   private async 弹出导出设置(): Promise<void> {
     await 显示视频导出面板(async (配置): Promise<void> => {
       this.重新计算排除片段()
-      await this.录制器.导出MP4(this.当前排除片段, 配置)
+      await this.录制器.导出MP4(this.当前排除片段, { ...配置, 音量调整: structuredClone(this.音量调整) })
       await this.刷新存储状态()
     })
+  }
+
+  private 更新归一化试听(): void {
+    this.预览组件?.设置音量调整(this.试听原声 ? [] : this.音量调整)
+    let 按钮 = this.控制栏按钮?.原声试听按钮
+    if (按钮 === undefined) return
+    按钮.hidden = this.音量调整.length === 0
+    按钮.textContent = this.试听原声 ? '试听归一化' : '试听原声'
   }
 }

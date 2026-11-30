@@ -1,6 +1,8 @@
+import { 音量调整 } from '../../../../model/video-editing/audio-normalization'
 import { 组件基类 } from '../../../base/base'
 import { 创建元素 } from '../../../global/tools/create-element'
 import { 视频片段 } from './video-editor-media'
+import { 视频预览音频 } from './video-preview-audio'
 
 export type { 视频片段 } from './video-editor-media'
 
@@ -17,6 +19,7 @@ export class 视频预览组件 extends 组件基类<发出事件类型, 监听�
     this.注册组件('lsby-video-preview', this)
   }
 
+  private 音频 = new 视频预览音频()
   private 播放器: HTMLVideoElement | null = null
   private 进度循环ID: number | null = null
   private 状态标签: HTMLDivElement | null = null
@@ -82,7 +85,10 @@ export class 视频预览组件 extends 组件基类<发出事件类型, 监听�
     }
 
     video.onplay = (): void => {
-      if (video.srcObject === null) this.开始进度循环()
+      if (video.srcObject === null) {
+        this.开始进度循环()
+        this.同步音量()
+      }
     }
 
     video.onpause = (): void => {
@@ -91,15 +97,19 @@ export class 视频预览组件 extends 组件基类<发出事件类型, 监听�
         return
       }
       this.停止进度循环()
+      this.同步音量(false)
       this.更新状态标签(false)
     }
 
     video.onplaying = (): void => {
-      if (video.srcObject === null) this.更新状态标签(true)
-      else this.更新状态标签(false, '屏幕已就绪')
+      if (video.srcObject === null) {
+        this.同步音量()
+        this.更新状态标签(true)
+      } else this.更新状态标签(false, '屏幕已就绪')
     }
 
     video.onwaiting = (): void => {
+      this.同步音量(false)
       this.更新状态标签(true, '正在缓冲...')
     }
 
@@ -128,7 +138,16 @@ export class 视频预览组件 extends 组件基类<发出事件类型, 监听�
       if (目标时间 !== null && 片段 !== undefined) video.currentTime = 计算局部跳转时间(video, 片段, 目标时间)
     }
 
+    video.onseeking = (): void => {
+      this.同步音量(false)
+    }
+
+    video.onratechange = (): void => {
+      this.同步音量()
+    }
+
     video.onseeked = (): void => {
+      this.同步音量()
       let 目标时间 = this.待跳转时间
       let 片段 = this.播放列表[this.当前播放索引]
       if (目标时间 === null || 片段 === undefined || video.readyState < 1 || video.seeking) return
@@ -216,6 +235,7 @@ export class 视频预览组件 extends 组件基类<发出事件类型, 监听�
       this.播放器.src = ''
       this.播放器.load()
     }
+    await this.音频.关闭()
   }
 
   private 开始进度循环(): void {
@@ -286,6 +306,53 @@ export class 视频预览组件 extends 组件基类<发出事件类型, 监听�
     }
   }
 
+  private 同步音量(播放中?: boolean): void {
+    let video = this.播放器
+    if (video === null || video.srcObject !== null) return
+    let 片段 = this.播放列表[this.当前播放索引]
+    if (片段 === undefined) return
+    this.音频.同步(
+      片段.start + video.currentTime,
+      播放中 ?? (video.paused === false && video.seeking === false),
+      video.playbackRate,
+    )
+  }
+
+  private 准备音频(): boolean {
+    let video = this.播放器
+    if (video === null || video.srcObject !== null) return true
+    let 上下文: AudioContext | null
+    try {
+      上下文 = this.音频.准备(video)
+    } catch (错误) {
+      video.pause()
+      this.更新状态标签(false, '音频预览不可用')
+      throw 错误
+    }
+    this.同步音量()
+    if (上下文 !== null && 上下文.state !== 'running') {
+      video.pause()
+      this.更新状态标签(false, '点击画面启用音频')
+      void 上下文
+        .resume()
+        .then(() => {
+          this.同步音量(false)
+          this.更新状态标签(false, '音频已就绪，请点击播放')
+        })
+        .catch((错误: Error) => {
+          this.更新状态标签(false, `音频启动失败：${错误.message}`)
+        })
+      return false
+    }
+    return true
+  }
+
+  public 设置音量调整(调整: 音量调整[]): void {
+    this.音频.设置调整(调整)
+    if (this.播放器 !== null && this.播放器.paused === false && this.播放器.srcObject === null) this.准备音频()
+    this.同步音量()
+  }
+
   public 设置排除片段(片段: { start: number; end: number }[]): void {
     this.排除片段 = 片段
   }
@@ -312,6 +379,7 @@ export class 视频预览组件 extends 组件基类<发出事件类型, 监听�
     this.待跳转时间 = null
     this.停止进度循环()
     this.播放器.pause()
+    this.同步音量(false)
     this.播放器.srcObject = 流
     this.播放器.src = ''
     if (流 !== null) {
@@ -336,6 +404,7 @@ export class 视频预览组件 extends 组件基类<发出事件类型, 监听�
         }
       }
 
+      if (this.准备音频() === false) return
       void this.播放器.play()
       this.派发事件('播放状态变化', true)
       this.执行状态反馈(true)
@@ -420,6 +489,7 @@ export class 视频预览组件 extends 组件基类<发出事件类型, 监听�
         let 目标片段 = this.播放列表[目标索引]
         if (目标片段 !== undefined) {
           this.待跳转时间 = 全局时间
+          this.音频.同步(全局时间, false, this.播放器.playbackRate)
           let 原本在播放 = !this.播放器.paused
 
           if (this.当前播放索引 !== 目标索引 || this.播放器.src !== 目标片段.url) {

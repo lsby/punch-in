@@ -8,6 +8,8 @@ export type 控制栏按钮集合 = {
   重做按钮: HTMLButtonElement
   切换混音器按钮: HTMLButtonElement
   自动剪辑按钮: HTMLButtonElement
+  声音归一化按钮: HTMLButtonElement
+  原声试听按钮: HTMLButtonElement
   导出按钮: HTMLButtonElement
   存储按钮: HTMLButtonElement
 }
@@ -17,6 +19,7 @@ export function 创建控制栏(判断是否正在录制: () => boolean): 控制
     className: 'video-editor-toolbar',
     style: {
       display: 'flex',
+      flexWrap: 'wrap',
       gap: '12px',
       padding: '12px',
       backgroundColor: '#1a1e23',
@@ -70,7 +73,11 @@ export function 创建控制栏(判断是否正在录制: () => boolean): 控制
   撤销按钮.title = '撤销（Ctrl+Z / Cmd+Z）'
   重做按钮.title = '重做（Ctrl+Shift+Z / Cmd+Shift+Z / Ctrl+Y）'
   let 切换混音器按钮 = 创建工具按钮('混音器')
-  let 自动剪辑按钮 = 创建工具按钮('自动剪辑…')
+  let 自动剪辑按钮 = 创建工具按钮('自动剪辑')
+  let 声音归一化按钮 = 创建工具按钮('声音归一化')
+  let 原声试听按钮 = 创建工具按钮('试听原声')
+  原声试听按钮.hidden = true
+  原声试听按钮.title = '仅切换试听，导出仍应用归一化；恢复原音量请打开声音归一化'
   let 存储按钮 = 创建工具按钮('本地存储')
   存储按钮.className = 'storage-button'
 
@@ -129,6 +136,8 @@ export function 创建控制栏(判断是否正在录制: () => boolean): 控制
     选择屏幕按钮,
     切换混音器按钮,
     自动剪辑按钮,
+    声音归一化按钮,
+    原声试听按钮,
     存储按钮,
     导出按钮,
   )
@@ -141,6 +150,8 @@ export function 创建控制栏(判断是否正在录制: () => boolean): 控制
     重做按钮,
     切换混音器按钮,
     自动剪辑按钮,
+    声音归一化按钮,
+    原声试听按钮,
     存储按钮,
     导出按钮,
   }
@@ -233,4 +244,14 @@ export function 构建编辑器主体(
 
   容器.append(控制栏, 中部区域)
   return { 容器, 混音器包装 }
+}
+
+export function 设置录制按钮状态(按钮: HTMLButtonElement | undefined, 正在录制: boolean, 是否继续: boolean): void {
+  if (按钮 === undefined) return
+  按钮.disabled = false
+  按钮.textContent = 正在录制 ? '暂停录制' : 是否继续 ? '继续录制' : '开始录制'
+  按钮.style.backgroundColor = 正在录制 ? '#4b5563' : '#dc2626'
+  按钮.style.borderColor = 正在录制 ? '#6b7280' : '#ef4444'
+  按钮.style.animation = 正在录制 ? 'pulse 1.5s infinite' : 'none'
+  按钮.style.boxShadow = 正在录制 ? 'none' : '0 2px 4px rgba(0,0,0,0.2)'
 }
