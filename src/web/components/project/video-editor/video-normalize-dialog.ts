@@ -1,4 +1,4 @@
-import { 关闭模态框, 显示模态框 } from '../../../global/manager/modal-manager'
+import { 显示模态框 } from '../../../global/manager/modal-manager'
 import { 创建元素 } from '../../../global/tools/create-element'
 
 export async function 打开声音归一化(
@@ -15,19 +15,18 @@ export async function 打开声音归一化(
     })
     let 补充 = 创建元素('p', {
       textContent:
-        '剪辑版与完整版共用音量调整，切分或恢复片段不会改变计算结果。音量提升也会放大底噪；原始录制文件保持不变。',
+        '切分和显示、隐藏选择不影响响度计算。取消归一化会恢复原始音量，保留剪辑设置。音量提升也会放大底噪；原始录制文件保持不变。',
     })
     let 进度 = 创建元素('p', {
-      textContent: 已应用 ? '已应用归一化，可重新分析或恢复原音量。' : '尚未应用归一化。',
+      textContent: 已应用 ? '已应用归一化，可再次执行或取消归一化。' : '尚未应用归一化。',
       role: 'status',
     })
     let 操作行 = 创建元素('div', {
       style: { display: 'flex', gap: '12px', justifyContent: 'flex-end', flexWrap: 'wrap' },
     })
-    let 分析 = 创建元素('button', { textContent: 已应用 ? '重新分析并应用' : '分析并应用' })
-    let 恢复 = 创建元素('button', { textContent: '恢复原音量', disabled: 已应用 === false })
-    let 关闭 = 创建元素('button', { textContent: '关闭' })
-    for (let 按钮 of [分析, 恢复, 关闭]) {
+    let 分析 = 创建元素('button', { textContent: '执行归一化' })
+    let 恢复 = 创建元素('button', { textContent: '取消归一化', disabled: 已应用 === false })
+    for (let 按钮 of [分析, 恢复]) {
       按钮.style.padding = '8px 12px'
       按钮.style.cursor = 'pointer'
       按钮.style.background = 'var(--背景颜色)'
@@ -35,33 +34,45 @@ export async function 打开声音归一化(
       按钮.style.border = '1px solid var(--边框颜色)'
       按钮.style.borderRadius = '6px'
     }
+    let 已关闭 = false
+    let 正在执行 = false
     let 执行 = async (恢复原声: boolean): Promise<void> => {
+      if (正在执行) return
+      正在执行 = true
       分析.disabled = true
       恢复.disabled = true
-      关闭.disabled = true
       try {
         await 执行命令(恢复原声, (文本): void => {
           进度.textContent = 文本
         })
         已应用 = 恢复原声 === false
         进度.textContent = 已应用 ? '归一化已应用。可关闭此窗口试听，也可撤销本次操作。' : '已恢复原音量。'
-        分析.textContent = 已应用 ? '重新分析并应用' : '分析并应用'
       } catch (错误) {
-        进度.textContent = `处理失败：${String(错误)}`
+        let 消息 = `处理失败：${String(错误)}`
+        if (已关闭) alert(消息)
+        else 进度.textContent = 消息
       } finally {
         分析.disabled = false
         恢复.disabled = 已应用 === false
-        关闭.disabled = false
+        正在执行 = false
       }
     }
     分析.onclick = (): Promise<void> => 执行(false)
     恢复.onclick = (): Promise<void> => 执行(true)
-    关闭.onclick = async (): Promise<void> => {
-      await 关闭模态框()
-      resolve()
-    }
-    操作行.append(恢复, 分析, 关闭)
+    操作行.append(恢复, 分析)
     容器.append(说明, 补充, 进度, 操作行)
-    void 显示模态框({ 标题: '声音归一化', 宽度: '520px', 高度: 'auto', 可关闭: false }, 容器)
+    显示模态框(
+      {
+        标题: '声音归一化',
+        宽度: '520px',
+        高度: 'auto',
+        可关闭: true,
+        关闭回调: (): void => {
+          已关闭 = true
+          resolve()
+        },
+      },
+      容器,
+    )
   })
 }

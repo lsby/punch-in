@@ -8,10 +8,7 @@ export type 控制栏按钮集合 = {
   重做按钮: HTMLButtonElement
   切换混音器按钮: HTMLButtonElement
   自动剪辑按钮: HTMLButtonElement
-  恢复剪辑按钮: HTMLButtonElement
-  剪辑试听按钮: HTMLButtonElement
   声音归一化按钮: HTMLButtonElement
-  原声试听按钮: HTMLButtonElement
   导出按钮: HTMLButtonElement
   存储按钮: HTMLButtonElement
 }
@@ -76,33 +73,7 @@ export function 创建控制栏(判断是否正在录制: () => boolean): 控制
   重做按钮.title = '重做（Ctrl+Shift+Z / Cmd+Shift+Z / Ctrl+Y）'
   let 切换混音器按钮 = 创建工具按钮('混音器')
   let 自动剪辑按钮 = 创建工具按钮('自动剪辑')
-  let 恢复剪辑按钮 = 创建工具按钮('恢复全部片段')
-  恢复剪辑按钮.disabled = true
-  恢复剪辑按钮.title = '清除自动剪辑和手动调整的显隐选择，全部恢复显示；保留切分点和音量调整，可用“撤销”找回'
-  let 恢复剪辑说明 = 创建元素('p', {
-    id: 'video-cut-restore-help',
-    textContent:
-      '恢复全部片段会清除自动剪辑和手动调整的显隐选择，全部恢复显示；切分点和音量调整保留，可用“撤销”找回。试听切换不会改变剪辑选择。',
-    style: {
-      margin: '0',
-      padding: '8px',
-      fontSize: '12px',
-      lineHeight: '1.6',
-      flexBasis: '100%',
-      gridColumn: '1 / -1',
-      color: 'var(--次要文字颜色)',
-      backgroundColor: 'var(--面板背景颜色)',
-      borderRadius: '6px',
-    },
-  })
-  恢复剪辑按钮.setAttribute('aria-describedby', 恢复剪辑说明.id)
-  let 剪辑试听按钮 = 创建工具按钮('试听完整版')
-  剪辑试听按钮.hidden = true
-  剪辑试听按钮.title = '仅切换试听，时间轴剪辑标记和导出仍使用保存的剪辑设置'
   let 声音归一化按钮 = 创建工具按钮('声音归一化')
-  let 原声试听按钮 = 创建工具按钮('试听原声')
-  原声试听按钮.hidden = true
-  原声试听按钮.title = '仅切换试听，导出仍应用归一化；恢复原音量请打开声音归一化'
   let 存储按钮 = 创建工具按钮('本地存储')
   存储按钮.className = 'storage-button'
 
@@ -161,13 +132,9 @@ export function 创建控制栏(判断是否正在录制: () => boolean): 控制
     选择屏幕按钮,
     切换混音器按钮,
     自动剪辑按钮,
-    恢复剪辑按钮,
-    剪辑试听按钮,
     声音归一化按钮,
-    原声试听按钮,
     存储按钮,
     导出按钮,
-    恢复剪辑说明,
   )
 
   return {
@@ -178,10 +145,7 @@ export function 创建控制栏(判断是否正在录制: () => boolean): 控制
     重做按钮,
     切换混音器按钮,
     自动剪辑按钮,
-    恢复剪辑按钮,
-    剪辑试听按钮,
     声音归一化按钮,
-    原声试听按钮,
     存储按钮,
     导出按钮,
   }

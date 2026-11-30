@@ -1,9 +1,8 @@
 import { 音量调整 } from '../../../model/video-editing/audio-normalization'
-import { 切分区域, 视频区域, 计算排除, 设置区域状态 } from '../../../model/video-editing/video-regions'
+import { 切分区域, 创建区域, 视频区域, 计算排除, 设置区域状态 } from '../../../model/video-editing/video-regions'
 import { 组件基类 } from '../../base/base'
 import { 视频混音器组件 } from './video-editor/video-audio-mixer'
 import { 弹出Electron屏幕选择, 弹出浏览器采集设置 } from './video-editor/video-capture-dialog'
-import { 视频剪辑试听 } from './video-editor/video-cut-preview'
 import { 视频音频分析器, 音频轨道来源 } from './video-editor/video-editor-audio'
 import { 历史状态, 编辑器状态, 限制历史内存 } from './video-editor/video-editor-history'
 import { 视频录制器 } from './video-editor/video-editor-recorder'
@@ -39,7 +38,6 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
   private 音频分析器 = new 视频音频分析器()
   private 存储状态 = new 视频存储状态(this.本地存储, this.录制器)
   private 控制栏按钮: 控制栏按钮集合 | null = null
-  private 剪辑试听: 视频剪辑试听 | null = null
   private 存储刷新定时器: number | null = null
   private 录制启动任务: Promise<void> | null = null
   private 是否已暂停录制 = false
@@ -48,7 +46,6 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
   private 重做栈: 历史状态[] = []
   private 区域列表: 视频区域[] = []
   private 音量调整: 音量调整[] = []
-  private 试听原声 = false
   private 正在保存剪辑 = false
   private 当前排除片段: { start: number; end: number }[] = []
   private 历史快捷键监听器 = 创建历史快捷键监听器(
@@ -85,7 +82,7 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
     this.预览组件?.暂停()
     this.区域列表 = structuredClone(状态.区域列表)
     this.音量调整 = structuredClone(状态.音量调整)
-    this.更新归一化试听()
+    this.更新音量调整()
     this.录制器.切片列表 = 状态.切片列表
     this.录制器.实时波形数据 = 状态.实时波形数据
     this.预览组件?.设置播放列表(this.录制器.切片列表, 状态.当前时间)
@@ -118,7 +115,7 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
   private 重新计算排除片段(): void {
     this.当前排除片段 = 计算排除(this.区域列表)
     this.时间轴组件?.设置剪辑区域(this.区域列表)
-    this.剪辑试听?.同步(this.当前排除片段, this.预览组件)
+    this.预览组件?.设置排除片段(this.当前排除片段)
   }
 
   private async 修改剪辑(新区域: 视频区域[]): Promise<void> {
@@ -143,11 +140,6 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
 
     let 按钮集 = 创建控制栏(() => this.录制器.是否正在录制())
     this.控制栏按钮 = 按钮集
-    this.剪辑试听 = new 视频剪辑试听(
-      按钮集,
-      (): boolean => this.是否忙碌(),
-      (): Promise<void> => this.修改剪辑(this.区域列表.map((区域) => ({ ...区域, 保留: true }))),
-    )
     this.预览组件 = new 视频预览组件()
     this.时间轴组件 = new 视频时间轴组件()
     this.混音器组件 = new 视频混音器组件()
@@ -190,19 +182,12 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
           await this.本地存储.保存时间轴(this.录制器.切片列表, this.录制器.实时波形数据, this.区域列表, 调整)
           this.保存历史(原状态)
           this.音量调整 = 调整
-          this.试听原声 = false
-          this.更新归一化试听()
+          this.更新音量调整()
         } finally {
           this.正在保存剪辑 = false
         }
       })
     }
-    按钮集.原声试听按钮.onclick = (): void => {
-      if (this.是否忙碌()) return
-      this.试听原声 = this.试听原声 === false
-      this.更新归一化试听()
-    }
-
     按钮集.切换混音器按钮.onclick = (): void => {
       if (混音器包装.style.display === 'none') {
         混音器包装.style.display = 'block'
@@ -220,12 +205,15 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
     })
     按钮集.自动剪辑按钮.onclick = async (): Promise<void> => {
       if (this.是否忙碌()) return
-      await 打开自动剪辑配置(async (配置): Promise<void> => {
-        let 峰值 = this.录制器.实时波形数据
-        let 时长 = this.区域列表.at(-1)?.end ?? 0
-        let 匹配 = 计算匹配片段(时长, 峰值, 100, 配置)
-        await this.修改剪辑(设置区域状态(this.区域列表, 匹配, false))
-      })
+      await 打开自动剪辑配置(
+        async (配置): Promise<void> => {
+          let 峰值 = this.录制器.实时波形数据
+          let 时长 = this.区域列表.at(-1)?.end ?? 0
+          let 匹配 = 计算匹配片段(时长, 峰值, 100, 配置)
+          await this.修改剪辑(设置区域状态(this.区域列表, 匹配, false))
+        },
+        (): Promise<void> => this.修改剪辑(创建区域(this.区域列表.at(-1)?.end ?? 0)),
+      )
     }
 
     按钮集.导出按钮.onclick = async (): Promise<void> => {
@@ -405,7 +393,7 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
           this.时间轴组件?.设置峰值数据(波形数据, 100, false)
           this.区域列表 = this.本地存储.获得剪辑区域()
           this.音量调整 = this.本地存储.获得音量调整()
-          this.更新归一化试听()
+          this.更新音量调整()
           this.重新计算排除片段()
           this.时间轴组件?.同步进度(结束时间)
           this.预览组件?.跳转(结束时间)
@@ -530,12 +518,8 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
     })
   }
 
-  private 更新归一化试听(): void {
-    this.预览组件?.设置音量调整(this.试听原声 ? [] : this.音量调整)
-    this.时间轴组件?.设置音量调整(this.试听原声 ? [] : this.音量调整)
-    let 按钮 = this.控制栏按钮?.原声试听按钮
-    if (按钮 === undefined) return
-    按钮.hidden = this.音量调整.length === 0
-    按钮.textContent = this.试听原声 ? '试听归一化' : '试听原声'
+  private 更新音量调整(): void {
+    this.预览组件?.设置音量调整(this.音量调整)
+    this.时间轴组件?.设置音量调整(this.音量调整)
   }
 }
