@@ -1,4 +1,5 @@
 import { 音量调整 } from '../../../../model/video-editing/audio-normalization'
+import { 视频滤镜状态 } from '../../../../model/video-editing/video-filters'
 import { 视频区域 } from '../../../../model/video-editing/video-regions'
 import { 视频片段 } from './video-editor-media'
 
@@ -7,6 +8,7 @@ export type 编辑器状态 = {
   实时波形数据: number[]
   区域列表: 视频区域[]
   音量调整: 音量调整[]
+  滤镜状态: 视频滤镜状态
   当前时间: number
 }
 export type 历史状态 = {
@@ -14,6 +16,7 @@ export type 历史状态 = {
   实时波形数据: Float32Array<ArrayBuffer>
   区域列表: 视频区域[]
   音量调整: 音量调整[]
+  滤镜状态: 视频滤镜状态
   当前时间: number
 }
 

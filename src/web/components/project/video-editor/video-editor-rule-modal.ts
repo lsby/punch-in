@@ -1,10 +1,12 @@
 import { 显示模态框 } from '../../../global/manager/modal-manager'
 import { 创建元素 } from '../../../global/tools/create-element'
 import { 自动剪辑配置Schema, type 自动剪辑配置 } from './video-editor-types'
+import { 确认滤镜操作 } from './video-filter-confirm'
 
 export async function 打开自动剪辑配置(
-  确认命令: (配置: 自动剪辑配置) => Promise<void>,
-  取消剪辑命令: () => Promise<void>,
+  获得状态: () => { 配置: 自动剪辑配置 | null; 有手动操作: boolean },
+  开启命令: (配置: 自动剪辑配置) => Promise<void>,
+  取消命令: () => Promise<void>,
 ): Promise<void> {
   await new Promise<void>((resolve) => {
     let 容器 = 创建元素('form', {
@@ -80,21 +82,8 @@ export async function 打开自动剪辑配置(
 
     let 错误提示 = 创建元素('div', { role: 'alert', style: { color: 'var(--错误颜色)', display: 'none' } })
     let 操作区 = 创建元素('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: '12px' } })
-    let 取消按钮 = 创建元素('button', {
+    let 操作按钮 = 创建元素('button', {
       type: 'button',
-      textContent: '取消自动剪辑',
-      style: {
-        padding: '8px 16px',
-        borderRadius: 'var(--圆角-中)',
-        border: '1px solid var(--边框颜色)',
-        backgroundColor: 'var(--按钮背景)',
-        color: 'var(--按钮文字)',
-        cursor: 'pointer',
-      },
-    })
-    let 确定按钮 = 创建元素('button', {
-      type: 'submit',
-      textContent: '执行自动剪辑',
       style: {
         padding: '8px 16px',
         borderRadius: 'var(--圆角-中)',
@@ -105,17 +94,11 @@ export async function 打开自动剪辑配置(
         fontWeight: '600',
       },
     })
-    操作区.append(取消按钮, 确定按钮)
-    容器.append(
-      创建元素('p', {
-        textContent:
-          '取消自动剪辑将清除自动剪辑及用户手动进行的所有切分和显示、隐藏修改，全部恢复显示。音量调整保留；可用撤销找回。',
-      }),
-      错误提示,
-      操作区,
-    )
+    let 状态说明 = 创建元素('p', { role: 'status' })
+    操作区.append(操作按钮)
+    容器.append(状态说明, 错误提示, 操作区)
     let 已关闭 = false
-    let 句柄 = 显示模态框(
+    显示模态框(
       {
         标题: '自动剪辑',
         可关闭: true,
@@ -130,17 +113,45 @@ export async function 打开自动剪辑配置(
       容器,
     )
     let 正在执行 = false
-    let 执行 = async (取消: boolean): Promise<void> => {
-      if (正在执行) return
+    let 更新状态 = (): void => {
+      let 状态 = 获得状态()
+      let 已开启 = 状态.配置 !== null
+      if (状态.配置 !== null) {
+        音量.value = String(状态.配置.低音量百分比)
+        持续时间.value = String(状态.配置.低音量持续秒数)
+        缓冲.value = String(状态.配置.缓冲秒数)
+        孤立间隔.value = String(状态.配置.孤立间隔秒数)
+        孤立时长.value = String(状态.配置.孤立区域秒数)
+      }
+      for (let 输入 of [音量, 持续时间, 缓冲, 孤立间隔, 孤立时长]) 输入.disabled = 已开启 || 正在执行
+      操作按钮.disabled = 正在执行
+      操作按钮.textContent = 已开启 ? '取消自动剪辑' : '开启自动剪辑'
+      状态说明.textContent = 已开启
+        ? '自动剪辑已开启，当前规则已锁定。如需修改，请先取消自动剪辑。'
+        : '设置剪辑规则后开启自动剪辑。'
+    }
+    let 执行 = async (): Promise<void> => {
+      if (正在执行 === true) return
       正在执行 = true
-      确定按钮.disabled = true
-      取消按钮.disabled = true
+      let 状态 = 获得状态()
+      更新状态()
       错误提示.textContent = ''
       错误提示.style.display = 'none'
       try {
-        if (取消 === true) {
-          await 取消剪辑命令()
+        if (状态.配置 !== null) {
+          let 确认 = await 确认滤镜操作(
+            '取消自动剪辑？',
+            '取消后，所有片段将恢复显示，全部切分点将被清除。\n你手动进行的切分、隐藏和恢复显示等调整，也会一并清除。\n声音归一化的开关保持不变；如果已开启，将按恢复后的片段重新计算音量。',
+            '保留当前剪辑',
+            '确认取消自动剪辑',
+          )
+          if (确认 === true && 已关闭 === false && 获得状态().配置 !== null) await 取消命令()
         } else {
+          // 先恢复输入框的校验能力，再检查表单。
+          for (let 输入 of [音量, 持续时间, 缓冲, 孤立间隔, 孤立时长]) 输入.disabled = false
+          let 有效 = 容器.reportValidity()
+          for (let 输入 of [音量, 持续时间, 缓冲, 孤立间隔, 孤立时长]) 输入.disabled = true
+          if (有效 === false) return
           let 解析结果 = 自动剪辑配置Schema.safeParse({
             低音量百分比: 音量.valueAsNumber,
             低音量持续秒数: 持续时间.valueAsNumber,
@@ -155,28 +166,35 @@ export async function 打开自动剪辑配置(
             错误提示.style.display = 'block'
             return
           }
-          await 确认命令(解析结果.data)
+          let 确认 =
+            状态.有手动操作 === false ||
+            (await 确认滤镜操作(
+              '覆盖现有手动剪辑？',
+              '开启后，现有的手动切分和显示、隐藏调整将被清除，并按选定规则重新剪辑。\n如果声音归一化已开启，将按新的片段重新计算音量。',
+              '保留手动剪辑',
+              '确认开启自动剪辑',
+            ))
+          if (确认 === true && 已关闭 === false && 获得状态().配置 === null) await 开启命令(解析结果.data)
         }
-        await 句柄.关闭()
       } catch (错误) {
         let 消息 = 错误 instanceof Error ? 错误.message : '自动剪辑操作失败，请重试'
-        if (已关闭) alert(消息)
+        if (已关闭 === true) alert(消息)
         else {
           错误提示.textContent = 消息
           错误提示.style.display = 'block'
         }
       } finally {
         正在执行 = false
-        确定按钮.disabled = false
-        取消按钮.disabled = false
+        更新状态()
       }
     }
-    取消按钮.onclick = (): void => {
-      void 执行(true)
+    更新状态()
+    操作按钮.onclick = (): void => {
+      void 执行()
     }
     容器.onsubmit = (事件): void => {
       事件.preventDefault()
-      void 执行(false)
+      void 执行()
     }
   })
 }

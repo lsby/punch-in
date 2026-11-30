@@ -227,6 +227,7 @@ export class 视频导出器 {
   public async 导出MP4(切片列表: 视频片段[], 排除片段列表: 时间范围[], 配置: 导出配置): Promise<void> {
     if (切片列表.length === 0) throw new Error('没有可以导出的片段')
     if (this.正在导出) throw new Error('已有导出任务正在进行')
+    if (this.计算导出工作量(切片列表, 排除片段列表) <= 0) throw new Error('当前没有保留的片段可以导出')
     let 已校验调整 = 配置.音量调整 === undefined ? undefined : 音量调整列表Schema.parse(配置.音量调整)
     let 调整列表 = 已校验调整?.length === 0 ? undefined : 已校验调整
     this.正在导出 = true
@@ -237,7 +238,7 @@ export class 视频导出器 {
       this.正在导出 = false
       throw 错误
     }
-    let 实际排除片段列表 = this.计算导出工作量(切片列表, 排除片段列表) <= 0 ? [] : 排除片段列表
+    let 实际排除片段列表 = 排除片段列表
     配置.进度回调?.({ 进度: 0.01, 阶段: '正在准备临时导出文件' })
     let 临时文件名 = `export-${crypto.randomUUID()}.mp4`
     let 输出: Output<Mp4OutputFormat, StreamTarget> | null = null

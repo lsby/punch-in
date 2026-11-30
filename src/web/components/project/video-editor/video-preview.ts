@@ -20,6 +20,8 @@ export class 视频预览组件 extends 组件基类<发出事件类型, 监听�
   }
 
   private 音频 = new 视频预览音频()
+  private 允许播放 = true
+  private 禁用提示 = '滤镜计算中'
   private 播放器: HTMLVideoElement | null = null
   private 进度循环ID: number | null = null
   private 状态标签: HTMLDivElement | null = null
@@ -374,6 +376,13 @@ export class 视频预览组件 extends 组件基类<发出事件类型, 监听�
     this.停止进度循环()
   }
 
+  public 设置允许播放(允许: boolean, 提示: string = '滤镜计算中'): void {
+    this.允许播放 = 允许
+    this.禁用提示 = 提示
+    if (允许 === false) this.暂停()
+    this.更新状态标签(false)
+  }
+
   public 设置视频流(流: MediaStream | null): void {
     void this.log.info('设置视频流')
     if (this.播放器 === null) return
@@ -390,6 +399,7 @@ export class 视频预览组件 extends 组件基类<发出事件类型, 监听�
   }
 
   public 切换播放状态(): void {
+    if (this.允许播放 === false) return
     if (this.播放器 === null) return
     if (this.播放列表.length === 0 && this.播放器.srcObject === null) return
 
@@ -417,6 +427,7 @@ export class 视频预览组件 extends 组件基类<发出事件类型, 监听�
   }
 
   private 更新状态标签(正在播放: boolean, 额外文本?: string): void {
+    if (this.允许播放 === false) 额外文本 = this.禁用提示
     if (this.状态标签 === null) return
     let 文本 = 额外文本 ?? (正在播放 ? '正在播放' : '已暂停')
     let 颜色 = 正在播放 ? '#4caf50' : '#ff9800'

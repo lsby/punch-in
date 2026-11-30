@@ -1,18 +1,17 @@
 import { 音量调整 } from '../../../model/video-editing/audio-normalization'
-import { 切分区域, 创建区域, 视频区域, 计算排除, 设置区域状态 } from '../../../model/video-editing/video-regions'
+import { 创建空滤镜状态, 视频滤镜状态, 视频编辑滤镜 } from '../../../model/video-editing/video-filters'
+import { 视频区域, 计算排除 } from '../../../model/video-editing/video-regions'
 import { 组件基类 } from '../../base/base'
 import { 视频混音器组件 } from './video-editor/video-audio-mixer'
 import { 弹出Electron屏幕选择, 弹出浏览器采集设置 } from './video-editor/video-capture-dialog'
 import { 视频音频分析器, 音频轨道来源 } from './video-editor/video-editor-audio'
+import { 绑定滤镜按钮 } from './video-editor/video-editor-filter-controls'
+import { 视频滤镜计算, 计算并保存滤镜 } from './video-editor/video-editor-filters'
 import { 历史状态, 编辑器状态, 限制历史内存 } from './video-editor/video-editor-history'
 import { 视频录制器 } from './video-editor/video-editor-recorder'
-import { 打开自动剪辑配置 } from './video-editor/video-editor-rule-modal'
 import { 创建历史快捷键监听器 } from './video-editor/video-editor-shortcuts'
 import { 创建控制栏, 控制栏按钮集合, 构建编辑器主体, 设置录制按钮状态 } from './video-editor/video-editor-ui'
-import { 计算匹配片段 } from './video-editor/video-editor-utils'
 import { 显示视频导出面板 } from './video-editor/video-export-dialog'
-import { 分析归一化 } from './video-editor/video-normalize-audio'
-import { 打开声音归一化 } from './video-editor/video-normalize-dialog'
 import { 视频预览组件 } from './video-editor/video-preview'
 import { 视频本地存储 } from './video-editor/video-storage'
 import { 显示存储管理面板 } from './video-editor/video-storage-panel'
@@ -46,7 +45,9 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
   private 重做栈: 历史状态[] = []
   private 区域列表: 视频区域[] = []
   private 音量调整: 音量调整[] = []
-  private 正在保存剪辑 = false
+  private 滤镜状态 = 创建空滤镜状态()
+  private 滤镜计算 = new 视频滤镜计算()
+  private 滤镜需要重算 = false
   private 当前排除片段: { start: number; end: number }[] = []
   private 历史快捷键监听器 = 创建历史快捷键监听器(
     (): boolean => this.是否忙碌(),
@@ -55,13 +56,13 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
   )
 
   private 是否忙碌(): boolean {
-    return this.录制器.是否忙碌() || this.正在保存剪辑 || this.录制启动任务 !== null
+    return this.录制器.是否忙碌() || this.滤镜计算.正在运行() || this.录制启动任务 !== null
   }
 
   private 保存历史(状态: 历史状态): void {
     this.历史栈.push(状态)
     this.重做栈 = []
-    this.限制历史内存()
+    限制历史内存(this.历史栈, this.重做栈)
   }
 
   private 创建历史状态(): 历史状态 {
@@ -70,21 +71,25 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
       实时波形数据: Float32Array.from(this.录制器.实时波形数据),
       区域列表: structuredClone(this.区域列表),
       音量调整: structuredClone(this.音量调整),
+      滤镜状态: structuredClone(this.滤镜状态),
       当前时间: this.时间轴组件?.获取当前时间() ?? 0,
     }
   }
 
-  private 限制历史内存(): void {
-    限制历史内存(this.历史栈, this.重做栈)
+  private 采用源状态(状态: 编辑器状态): void {
+    this.区域列表 = structuredClone(状态.区域列表)
+    this.音量调整 = structuredClone(状态.音量调整)
+    this.滤镜状态 = structuredClone(状态.滤镜状态)
+    this.录制器.切片列表 = 状态.切片列表
+    this.录制器.实时波形数据 = 状态.实时波形数据
   }
 
   private 应用状态(状态: 编辑器状态): void {
     this.预览组件?.暂停()
-    this.区域列表 = structuredClone(状态.区域列表)
-    this.音量调整 = structuredClone(状态.音量调整)
+    this.采用源状态(状态)
+    this.滤镜需要重算 = false
+    this.预览组件?.设置允许播放(true)
     this.更新音量调整()
-    this.录制器.切片列表 = 状态.切片列表
-    this.录制器.实时波形数据 = 状态.实时波形数据
     this.预览组件?.设置播放列表(this.录制器.切片列表, 状态.当前时间)
     this.时间轴组件?.设置播放列表(this.录制器.切片列表)
     this.时间轴组件?.设置峰值数据(this.录制器.实时波形数据, 100, false)
@@ -97,19 +102,17 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
     let 状态 = 来源.at(-1)
     if (状态 === undefined || this.是否忙碌()) return
     let 切换前状态 = this.创建历史状态()
-    this.正在保存剪辑 = true
-    try {
-      let 波形 = Array.from(状态.实时波形数据)
-      await this.本地存储.保存时间轴(状态.切片列表, 波形, 状态.区域列表, 状态.音量调整)
-      目标.push(切换前状态)
-      来源.pop()
-      this.应用状态({ ...状态, 实时波形数据: 波形 })
-      this.限制历史内存()
-    } catch (错误) {
-      alert(`恢复编辑失败：${String(错误)}`)
-    } finally {
-      this.正在保存剪辑 = false
-    }
+    await this.滤镜计算.运行(async (): Promise<void> => {
+      try {
+        let 更新 = await 计算并保存滤镜(this.本地存储, { ...状态, 实时波形数据: Array.from(状态.实时波形数据) })
+        目标.push(切换前状态)
+        来源.pop()
+        this.应用状态(更新)
+        限制历史内存(this.历史栈, this.重做栈)
+      } catch (错误) {
+        alert(`恢复编辑失败：${String(错误)}`)
+      }
+    })
   }
 
   private 重新计算排除片段(): void {
@@ -118,19 +121,21 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
     this.预览组件?.设置排除片段(this.当前排除片段)
   }
 
-  private async 修改剪辑(新区域: 视频区域[]): Promise<void> {
-    if (this.是否忙碌()) throw new Error('请等待录制或保存完成')
-    if (JSON.stringify(新区域) === JSON.stringify(this.区域列表)) return
-    let 修改前状态 = this.创建历史状态()
-    this.正在保存剪辑 = true
-    try {
-      await this.本地存储.保存时间轴(this.录制器.切片列表, this.录制器.实时波形数据, 新区域, this.音量调整)
-      this.保存历史(修改前状态)
-      this.区域列表 = 新区域
-      this.重新计算排除片段()
-    } finally {
-      this.正在保存剪辑 = false
-    }
+  private async 修改滤镜(修改命令: (滤镜: 视频编辑滤镜) => void, 更新进度?: (文本: string) => void): Promise<void> {
+    if (this.是否忙碌()) throw new Error('请等待录制或滤镜计算完成')
+    let 原状态 = this.创建历史状态()
+    let 滤镜 = new 视频编辑滤镜(this.滤镜状态)
+    修改命令(滤镜)
+    await this.滤镜计算.运行(async (): Promise<void> => {
+      this.预览组件?.暂停()
+      let 更新 = await 计算并保存滤镜(
+        this.本地存储,
+        { ...原状态, 实时波形数据: this.录制器.实时波形数据, 滤镜状态: 滤镜.获得状态() },
+        更新进度,
+      )
+      this.保存历史(原状态)
+      this.应用状态(更新)
+    })
   }
 
   protected override async 当加载时(): Promise<void> {
@@ -151,15 +156,23 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
       alert(`本地录制存储初始化失败：${String(错误)}`)
       throw 错误
     })
-    this.录制器.切片列表 = 恢复状态.片段列表
-    this.录制器.实时波形数据 = 恢复状态.实时波形数据
-    this.应用状态({
+    let 状态: 编辑器状态 = {
       切片列表: 恢复状态.片段列表,
       实时波形数据: 恢复状态.实时波形数据,
       区域列表: 恢复状态.区域列表,
       音量调整: 恢复状态.音量调整,
+      滤镜状态: 恢复状态.滤镜状态,
       当前时间: 恢复状态.片段列表.reduce((结束, 片段) => Math.max(结束, 片段.start + 片段.duration), 0),
-    })
+    }
+    this.采用源状态(状态)
+    this.滤镜需要重算 = true
+    this.预览组件.设置允许播放(false)
+    try {
+      this.应用状态(await 计算并保存滤镜(this.本地存储, 状态))
+    } catch (错误) {
+      this.预览组件.设置允许播放(false, '滤镜更新失败')
+      alert(`录制已加载，滤镜更新失败：${String(错误)}。可取消相关滤镜或刷新后重试。`)
+    }
     if (恢复状态.恢复提示 !== null) alert(恢复状态.恢复提示)
     await this.清理未引用片段()
     await this.刷新存储状态()
@@ -169,25 +182,12 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
 
     // ── 事件绑定 ──
 
-    按钮集.声音归一化按钮.onclick = async (): Promise<void> => {
-      if (this.是否忙碌()) return
-      await 打开声音归一化(this.音量调整.length > 0, async (恢复原声, 更新进度): Promise<void> => {
-        if (this.是否忙碌()) throw new Error('请等待录制或保存完成')
-        this.正在保存剪辑 = true
-        this.预览组件?.暂停()
-        let 原状态 = this.创建历史状态()
-        try {
-          let 调整 = 恢复原声 ? [] : await 分析归一化(this.录制器.切片列表, 更新进度)
-          if (恢复原声 === false && 调整.length === 0) throw new Error('没有可归一化的录制音频')
-          await this.本地存储.保存时间轴(this.录制器.切片列表, this.录制器.实时波形数据, this.区域列表, 调整)
-          this.保存历史(原状态)
-          this.音量调整 = 调整
-          this.更新音量调整()
-        } finally {
-          this.正在保存剪辑 = false
-        }
-      })
-    }
+    绑定滤镜按钮(
+      按钮集,
+      (): 视频滤镜状态 => structuredClone(this.滤镜状态),
+      (): boolean => this.是否忙碌(),
+      (修改, 更新进度): Promise<void> => this.修改滤镜(修改, 更新进度),
+    )
     按钮集.切换混音器按钮.onclick = (): void => {
       if (混音器包装.style.display === 'none') {
         混音器包装.style.display = 'block'
@@ -198,24 +198,11 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
 
     this.时间轴组件.监听发出事件('分割', async (事件): Promise<void> => {
       try {
-        await this.修改剪辑(切分区域(this.区域列表, 事件.detail))
+        await this.修改滤镜((滤镜): void => 滤镜.手动分割(事件.detail))
       } catch (错误) {
         alert(`分割失败：${String(错误)}`)
       }
     })
-    按钮集.自动剪辑按钮.onclick = async (): Promise<void> => {
-      if (this.是否忙碌()) return
-      await 打开自动剪辑配置(
-        async (配置): Promise<void> => {
-          let 峰值 = this.录制器.实时波形数据
-          let 时长 = this.区域列表.at(-1)?.end ?? 0
-          let 匹配 = 计算匹配片段(时长, 峰值, 100, 配置)
-          await this.修改剪辑(设置区域状态(this.区域列表, 匹配, false))
-        },
-        (): Promise<void> => this.修改剪辑(创建区域(this.区域列表.at(-1)?.end ?? 0)),
-      )
-    }
-
     按钮集.导出按钮.onclick = async (): Promise<void> => {
       if (this.是否忙碌()) {
         alert('请等待当前录制暂停收尾')
@@ -233,7 +220,14 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
           this.录制器.切片列表 = []
           this.录制器.实时波形数据 = []
           this.录制器.重置视频码率()
-          this.应用状态({ 切片列表: [], 实时波形数据: [], 区域列表: [], 音量调整: [], 当前时间: 0 })
+          this.应用状态({
+            切片列表: [],
+            实时波形数据: [],
+            区域列表: [],
+            音量调整: [],
+            滤镜状态: 创建空滤镜状态(),
+            当前时间: 0,
+          })
           await this.刷新存储状态()
         },
       })
@@ -335,7 +329,9 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
       let 区域 = this.区域列表.find((项) => e.detail >= 项.start && e.detail < 项.end)
       if (区域 === undefined) return
       try {
-        await this.修改剪辑(设置区域状态(this.区域列表, [{ start: 区域.start, end: 区域.end }], 区域.保留 === false))
+        await this.修改滤镜((滤镜): void =>
+          滤镜.手动设置显隐({ start: 区域.start, end: 区域.end }, 区域.保留 === false),
+        )
       } catch (错误) {
         alert(`切换区域失败：${String(错误)}`)
       }
@@ -343,7 +339,7 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
 
     // 事件联动
     this.预览组件.监听发出事件('进度变化', async (e): Promise<void> => {
-      if (this.正在保存剪辑 || this.录制器.获得阶段() !== '空闲') return
+      if (this.滤镜计算.正在运行() || this.录制器.获得阶段() !== '空闲') return
       this.时间轴组件?.同步进度(e.detail)
     })
 
@@ -360,7 +356,11 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
     try {
       await this.停止媒体采集()
     } finally {
-      await this.本地存储.关闭()
+      try {
+        await this.滤镜计算.等待()
+      } finally {
+        await this.本地存储.关闭()
+      }
     }
   }
 
@@ -388,27 +388,37 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
           this.时间轴组件?.设置录制起点(null)
           this.是否已暂停录制 = true
           this.预览组件?.设置视频流(null)
-          this.预览组件?.设置播放列表(新切片列表)
-          this.时间轴组件?.设置播放列表(新切片列表)
-          this.时间轴组件?.设置峰值数据(波形数据, 100, false)
-          this.区域列表 = this.本地存储.获得剪辑区域()
-          this.音量调整 = this.本地存储.获得音量调整()
-          this.更新音量调整()
-          this.重新计算排除片段()
-          this.时间轴组件?.同步进度(结束时间)
-          this.预览组件?.跳转(结束时间)
+          this.滤镜需要重算 = true
+          let 状态: 编辑器状态 = {
+            切片列表: 新切片列表,
+            实时波形数据: 波形数据,
+            当前时间: 结束时间,
+            区域列表: this.本地存储.获得剪辑区域(),
+            音量调整: this.本地存储.获得音量调整(),
+            滤镜状态: this.本地存储.获得滤镜状态(),
+          }
+          this.采用源状态(状态)
+          this.预览组件?.设置允许播放(false)
+          await this.滤镜计算.运行(async (): Promise<void> => {
+            this.应用状态(await 计算并保存滤镜(this.本地存储, 状态))
+          })
           await this.清理未引用片段()
         },
         录制错误: (错误): void => {
           this.时间轴组件?.设置录制起点(null)
           this.设置录制按钮状态(false)
-          alert(`录制失败: ${错误.message}`)
+          if (this.滤镜需要重算) this.预览组件?.设置允许播放(false, '滤镜更新失败')
+          alert(
+            this.滤镜需要重算
+              ? `录制已保存，滤镜更新失败：${错误.message}。请取消滤镜或刷新页面后重试。`
+              : `录制失败: ${错误.message}`,
+          )
         },
       })
       this.时间轴组件?.设置录制起点(录制起点)
       this.历史栈.push(录制前状态)
       this.重做栈 = []
-      this.限制历史内存()
+      限制历史内存(this.历史栈, this.重做栈)
       this.设置录制按钮状态(true)
     } catch (错误) {
       if (this.当前媒体流 !== null) this.预览组件?.设置视频流(this.当前媒体流)
@@ -511,6 +521,10 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
   }
 
   private async 弹出导出设置(): Promise<void> {
+    if (this.滤镜需要重算) {
+      alert('滤镜尚未计算完成，请先取消滤镜或刷新页面后重试')
+      return
+    }
     await 显示视频导出面板(async (配置): Promise<void> => {
       this.重新计算排除片段()
       await this.录制器.导出MP4(this.当前排除片段, { ...配置, 音量调整: structuredClone(this.音量调整) })
