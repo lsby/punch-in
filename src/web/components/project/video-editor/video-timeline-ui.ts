@@ -80,9 +80,7 @@ export function 构建时间轴UI(shadow: ShadowRoot): 时间轴UI元素 {
   })
 
   let 波形包裹器 = 创建元素('div', { style: { flex: '1', position: 'relative', width: '100%' } })
-  let 波形画布 = 创建元素('canvas', {
-    style: { width: '100%', height: '100%', backgroundColor: 'rgba(79, 70, 229, 0.02)' },
-  })
+  let 波形画布 = 创建元素('canvas', { style: { width: '100%', height: '100%' } })
 
   let 播放头元素 = 创建元素('div', {
     style: {
