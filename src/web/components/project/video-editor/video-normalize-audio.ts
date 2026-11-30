@@ -1,19 +1,11 @@
 import { ALL_FORMATS, AudioSampleSink, Input, UrlSource } from 'mediabunny'
 import { 归一化统计, 计算归一化增益, 音量调整 } from '../../../../model/video-editing/audio-normalization'
-import { 视频区域 } from '../../../../model/video-editing/video-regions'
 import { 视频片段 } from './video-editor-media'
 
-export async function 分析归一化(
-  片段列表: 视频片段[],
-  区域列表: 视频区域[],
-  进度命令: (进度: string) => void,
-): Promise<音量调整[]> {
+export async function 分析归一化(片段列表: 视频片段[], 进度命令: (进度: string) => void): Promise<音量调整[]> {
   let 统计列表: 归一化统计[] = []
   for (let [索引, 片段] of 片段列表.entries()) {
-    let 范围列表 = 区域列表
-      .filter((区域) => 区域.保留 && 区域.end > 片段.start && 区域.start < 片段.start + 片段.duration)
-      .map((区域) => ({ start: Math.max(区域.start, 片段.start), end: Math.min(区域.end, 片段.start + 片段.duration) }))
-    if (范围列表.length === 0) continue
+    if (片段.duration <= 0) continue
     进度命令(`正在分析原始音频 ${索引 + 1}/${片段列表.length}`)
     let 输入 = new Input({ formats: ALL_FORMATS, source: new UrlSource(片段.url) })
     try {
@@ -21,10 +13,8 @@ export async function 分析归一化(
       if (轨道 === null) continue
       if ((await 轨道.canDecode()) === false) throw new Error('当前浏览器无法解码录制音频，无法归一化')
       let sink = new AudioSampleSink(轨道)
-      for (let 范围 of 范围列表) {
-        let 统计 = await 分析范围(sink, 范围.start - 片段.start, 范围.end - 片段.start)
-        统计列表.push({ ...统计, ...范围 })
-      }
+      let 统计 = await 分析范围(sink, 0, 片段.duration)
+      统计列表.push({ ...统计, start: 片段.start, end: 片段.start + 片段.duration })
     } finally {
       输入.dispose()
     }

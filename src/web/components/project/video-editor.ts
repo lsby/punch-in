@@ -3,6 +3,7 @@ import { 切分区域, 视频区域, 计算排除, 设置区域状态 } from '..
 import { 组件基类 } from '../../base/base'
 import { 视频混音器组件 } from './video-editor/video-audio-mixer'
 import { 弹出Electron屏幕选择, 弹出浏览器采集设置 } from './video-editor/video-capture-dialog'
+import { 视频剪辑试听 } from './video-editor/video-cut-preview'
 import { 视频音频分析器, 音频轨道来源 } from './video-editor/video-editor-audio'
 import { 历史状态, 编辑器状态, 限制历史内存 } from './video-editor/video-editor-history'
 import { 视频录制器 } from './video-editor/video-editor-recorder'
@@ -38,6 +39,7 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
   private 音频分析器 = new 视频音频分析器()
   private 存储状态 = new 视频存储状态(this.本地存储, this.录制器)
   private 控制栏按钮: 控制栏按钮集合 | null = null
+  private 剪辑试听: 视频剪辑试听 | null = null
   private 存储刷新定时器: number | null = null
   private 录制启动任务: Promise<void> | null = null
   private 是否已暂停录制 = false
@@ -116,7 +118,7 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
   private 重新计算排除片段(): void {
     this.当前排除片段 = 计算排除(this.区域列表)
     this.时间轴组件?.设置剪辑区域(this.区域列表)
-    this.预览组件?.设置排除片段(this.当前排除片段)
+    this.剪辑试听?.同步(this.当前排除片段, this.预览组件)
   }
 
   private async 修改剪辑(新区域: 视频区域[]): Promise<void> {
@@ -141,6 +143,11 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
 
     let 按钮集 = 创建控制栏(() => this.录制器.是否正在录制())
     this.控制栏按钮 = 按钮集
+    this.剪辑试听 = new 视频剪辑试听(
+      按钮集,
+      (): boolean => this.是否忙碌(),
+      (): Promise<void> => this.修改剪辑(this.区域列表.map((区域) => ({ ...区域, 保留: true }))),
+    )
     this.预览组件 = new 视频预览组件()
     this.时间轴组件 = new 视频时间轴组件()
     this.混音器组件 = new 视频混音器组件()
@@ -178,8 +185,8 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
         this.预览组件?.暂停()
         let 原状态 = this.创建历史状态()
         try {
-          let 调整 = 恢复原声 ? [] : await 分析归一化(this.录制器.切片列表, this.区域列表, 更新进度)
-          if (恢复原声 === false && 调整.length === 0) throw new Error('没有可归一化的保留音频')
+          let 调整 = 恢复原声 ? [] : await 分析归一化(this.录制器.切片列表, 更新进度)
+          if (恢复原声 === false && 调整.length === 0) throw new Error('没有可归一化的录制音频')
           await this.本地存储.保存时间轴(this.录制器.切片列表, this.录制器.实时波形数据, this.区域列表, 调整)
           this.保存历史(原状态)
           this.音量调整 = 调整

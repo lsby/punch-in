@@ -355,6 +355,7 @@ export class 视频预览组件 extends 组件基类<发出事件类型, 监听�
 
   public 设置排除片段(片段: { start: number; end: number }[]): void {
     this.排除片段 = 片段
+    this.上一个跳越的片段 = null
   }
 
   public 获取视频时长(): number {
