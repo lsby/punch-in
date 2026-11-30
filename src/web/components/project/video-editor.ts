@@ -525,6 +525,7 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
 
   private 更新归一化试听(): void {
     this.预览组件?.设置音量调整(this.试听原声 ? [] : this.音量调整)
+    this.时间轴组件?.设置音量调整(this.试听原声 ? [] : this.音量调整)
     let 按钮 = this.控制栏按钮?.原声试听按钮
     if (按钮 === undefined) return
     按钮.hidden = this.音量调整.length === 0

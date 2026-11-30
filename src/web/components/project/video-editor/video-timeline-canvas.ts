@@ -1,9 +1,13 @@
+import { 音量调整 } from '../../../../model/video-editing/audio-normalization'
 import { 格式化时间 } from './video-timeline-utils'
+import { 计算显示峰值 } from './video-timeline-waveform'
 
 export type 渲染参数 = {
   当前缩放: number
   真实时长: number
   峰值数据: number[] | null
+  音量调整: 音量调整[]
+  录制起点: number | null
   滚动距离: number
   视口宽度: number
   像素比: number
@@ -47,11 +51,13 @@ export function 绘制波形(画布: HTMLCanvasElement, 参数: 渲染参数): v
 
     let maxPeak = 0
     for (let i = idx_start; i < idx_end; i++) {
-      let 峰值 = 峰值数据[i]
+      let 原始峰值 = 峰值数据[i]
+      let 峰值 = 原始峰值 === undefined ? undefined : 计算显示峰值(原始峰值, i, 参数.音量调整, 参数.录制起点)
       if (峰值 !== undefined && 峰值 > maxPeak) maxPeak = 峰值
     }
     if (idx_start === idx_end && idx_start < 点数) {
-      let 峰值 = 峰值数据[idx_start]
+      let 原始峰值 = 峰值数据[idx_start]
+      let 峰值 = 原始峰值 === undefined ? undefined : 计算显示峰值(原始峰值, idx_start, 参数.音量调整, 参数.录制起点)
       if (峰值 !== undefined) maxPeak = 峰值
     }
 

@@ -1,9 +1,11 @@
+import { 音量调整, 音量调整列表Schema } from '../../../../model/video-editing/audio-normalization'
 import { 组件基类 } from '../../../base/base'
 import { 创建元素 } from '../../../global/tools/create-element'
 import { 视频片段 } from './video-preview'
 import { 绘制刻度尺, 绘制波形 } from './video-timeline-canvas'
 import { 构建时间轴UI } from './video-timeline-ui'
 import { 定位预览窗, 格式化时间 } from './video-timeline-utils'
+import { 计算显示峰值, 计算显示最大峰值 } from './video-timeline-waveform'
 
 type 发出事件类型 = { 进度跳转: number; 区域切换: number; 分割: number }
 type 监听事件类型 = {}
@@ -28,6 +30,7 @@ export class 视频时间轴组件 extends 组件基类<发出事件类型, 监�
   private 当前缩放: number = this.默认缩放
   private 是否正在拖拽进度: boolean = false
   private 峰值数据: number[] | null = null
+  private 音量调整: 音量调整[] = []
   private 真实时长: number = 0
   private 当前时间: number = 0
   private 剪辑区域: { start: number; end: number; 保留: boolean }[] = []
@@ -148,7 +151,7 @@ export class 视频时间轴组件 extends 组件基类<发出事件类型, 监�
 
           let 窗口最大 = 0
           for (let i = 起始索引; i < 结束索引; i++) {
-            let p = this.峰值数据[i] ?? 0
+            let p = 计算显示峰值(this.峰值数据[i] ?? 0, i, this.音量调整, this.录制起点)
             if (p > 窗口最大) 窗口最大 = p
           }
 
@@ -350,6 +353,8 @@ export class 视频时间轴组件 extends 组件基类<发出事件类型, 监�
         当前缩放: this.当前缩放,
         真实时长: this.真实时长,
         峰值数据: this.峰值数据,
+        音量调整: this.音量调整,
+        录制起点: this.录制起点,
         滚动距离: this.轨道容器?.scrollLeft ?? 0,
         视口宽度: this.轨道容器?.clientWidth ?? 0,
         像素比: (window.devicePixelRatio as number | undefined) ?? 1,
@@ -372,6 +377,8 @@ export class 视频时间轴组件 extends 组件基类<发出事件类型, 监�
 
   public 设置录制起点(起点: number | null): void {
     this.录制起点 = 起点
+    this.全局最大峰值 = 计算显示最大峰值(this.峰值数据, this.音量调整, 起点)
+    this.触发重绘()
     this.渲染剪辑区域()
     this.更新播放头()
   }
@@ -461,6 +468,13 @@ export class 视频时间轴组件 extends 组件基类<发出事件类型, 监�
     return this.峰值数据
   }
 
+  public 设置音量调整(调整: 音量调整[]): void {
+    this.音量调整 = 音量调整列表Schema.parse(调整)
+    this.全局最大峰值 = 计算显示最大峰值(this.峰值数据, this.音量调整, this.录制起点)
+    this.隐藏预览窗()
+    this.触发重绘()
+  }
+
   public 获取当前时间(): number {
     return this.当前时间
   }
@@ -469,10 +483,7 @@ export class 视频时间轴组件 extends 组件基类<发出事件类型, 监�
     this.峰值数据 = 数据
     this.已处理实时峰值数 = 数据.length
     this.真实时长 = Math.max(数据.length / 样本率, ...this.播放列表.map((片段) => 片段.start + 片段.duration))
-    this.全局最大峰值 = 0
-    for (let p of this.峰值数据) {
-      if (p > this.全局最大峰值) this.全局最大峰值 = p
-    }
+    this.全局最大峰值 = 计算显示最大峰值(this.峰值数据, this.音量调整, this.录制起点)
     if (this.真实时长 > 0) {
       if (自动适应缩放) {
         let 视口宽度 = this.轨道容器?.clientWidth ?? 1000
@@ -486,7 +497,7 @@ export class 视频时间轴组件 extends 组件基类<发出事件类型, 监�
     let 追加起点 = this.峰值数据 === 数据 && this.已处理实时峰值数 <= 数据.length ? this.已处理实时峰值数 : 0
     if (追加起点 === 0) this.全局最大峰值 = 0
     for (let i = 追加起点; i < 数据.length; i++) {
-      let 峰值 = 数据[i] ?? 0
+      let 峰值 = 计算显示峰值(数据[i] ?? 0, i, this.音量调整, this.录制起点)
       if (峰值 > this.全局最大峰值) this.全局最大峰值 = 峰值
     }
     this.峰值数据 = 数据
