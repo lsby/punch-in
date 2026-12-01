@@ -10,7 +10,7 @@ export async function 计算并保存滤镜(
   更新进度?: (文本: string) => void,
 ): Promise<编辑器状态> {
   return await 显示编辑处理(
-    状态.滤镜状态.归一化开启 ? '正在更新剪辑与声音归一化…' : '正在更新剪辑…',
+    状态.滤镜状态.归一化开启 ? '正在更新剪辑与音量' : '正在更新剪辑',
     async (报告进度): Promise<编辑器状态> => {
       let 滤镜 = new 视频编辑滤镜(状态.滤镜状态)
       let 时长 = 状态.切片列表.reduce((结束, 片段) => Math.max(结束, 片段.start + 片段.duration), 0)
