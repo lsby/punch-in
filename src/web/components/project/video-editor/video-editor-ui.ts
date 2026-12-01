@@ -1,5 +1,7 @@
 import { 创建元素 } from '../../../global/tools/create-element'
+import { 创建图标 } from '../../general/base/icon'
 import { 设置仅点击按钮 } from './video-editor-feedback'
+import { 显示使用须知弹窗 } from './video-notice-dialog'
 
 export type 控制栏按钮集合 = {
   控制栏: HTMLElement
@@ -236,7 +238,46 @@ export function 构建编辑器主体(
       overflow: 'hidden',
     },
   })
-  预览容器.append(预览组件)
+  let 须知按钮 = 创建元素('button', {
+    type: 'button',
+    title: '测试版使用须知',
+    style: {
+      position: 'absolute',
+      right: '12px',
+      bottom: '12px',
+      zIndex: '10',
+      width: '32px',
+      height: '32px',
+      padding: '0',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: '9999px',
+      border: '1px solid #444c56',
+      backgroundColor: 'rgba(26, 30, 35, 0.85)',
+      color: '#adbac7',
+      cursor: 'pointer',
+      outline: 'none',
+      transition: 'all 0.2s',
+    },
+  })
+  须知按钮.setAttribute('aria-label', '测试版使用须知')
+  须知按钮.append(创建图标('info', 16))
+  设置仅点击按钮(须知按钮)
+  须知按钮.onmouseenter = (): void => {
+    须知按钮.style.backgroundColor = 'rgba(45, 51, 59, 0.95)'
+    须知按钮.style.borderColor = '#768390'
+    须知按钮.style.color = '#ffffff'
+  }
+  须知按钮.onmouseleave = (): void => {
+    须知按钮.style.backgroundColor = 'rgba(26, 30, 35, 0.85)'
+    须知按钮.style.borderColor = '#444c56'
+    须知按钮.style.color = '#adbac7'
+  }
+  须知按钮.onclick = (): void => {
+    void 显示使用须知弹窗(false)
+  }
+  预览容器.append(预览组件, 须知按钮)
 
   // 底部时间轴与混音器区域
   let 底部容器 = 创建元素('div', { style: { display: 'flex', flexDirection: 'column', gap: '12px', flexShrink: '0' } })
@@ -252,6 +293,13 @@ export function 构建编辑器主体(
 
   容器.append(控制栏, 中部区域)
   return { 容器, 混音器包装 }
+}
+
+export function 重置选择屏幕按钮(按钮: HTMLButtonElement | undefined): void {
+  if (按钮 === undefined) return
+  按钮.textContent = '选择录制屏幕'
+  按钮.style.backgroundColor = '#2d333b'
+  按钮.style.color = '#adbac7'
 }
 
 export function 设置录制按钮状态(按钮: HTMLButtonElement | undefined, 正在录制: boolean, 是否继续: boolean): void {

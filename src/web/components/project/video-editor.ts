@@ -7,11 +7,18 @@ import { 弹出Electron屏幕选择, 弹出浏览器采集设置, 设置屏幕�
 import { 视频音频分析器, 音频轨道来源 } from './video-editor/video-editor-audio'
 import { 绑定滤镜按钮 } from './video-editor/video-editor-filter-controls'
 import { 视频滤镜计算, 计算并保存滤镜 } from './video-editor/video-editor-filters'
-import { 历史状态, 编辑器状态, 限制历史内存 } from './video-editor/video-editor-history'
+import { 历史状态, 清理未引用历史片段, 编辑器状态, 限制历史内存 } from './video-editor/video-editor-history'
 import { 视频录制器 } from './video-editor/video-editor-recorder'
 import { 创建历史快捷键监听器 } from './video-editor/video-editor-shortcuts'
-import { 创建控制栏, 控制栏按钮集合, 构建编辑器主体, 设置录制按钮状态 } from './video-editor/video-editor-ui'
+import {
+  创建控制栏,
+  控制栏按钮集合,
+  构建编辑器主体,
+  设置录制按钮状态,
+  重置选择屏幕按钮,
+} from './video-editor/video-editor-ui'
 import { 显示视频导出面板 } from './video-editor/video-export-dialog'
+import { 检查并显示首次使用须知 } from './video-editor/video-notice-dialog'
 import { 视频预览组件 } from './video-editor/video-preview'
 import { 视频本地存储 } from './video-editor/video-storage'
 import { 显示存储管理面板 } from './video-editor/video-storage-panel'
@@ -174,7 +181,8 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
       alert(`录制已加载，滤镜更新失败：${String(错误)}。可取消相关滤镜或刷新后重试。`)
     }
     if (恢复状态.恢复提示 !== null) alert(恢复状态.恢复提示)
-    await this.清理未引用片段()
+    await 检查并显示首次使用须知()
+    await 清理未引用历史片段(this.本地存储, this.录制器.切片列表, this.历史栈, this.重做栈)
     await this.刷新存储状态()
     this.存储刷新定时器 = window.setInterval((): void => {
       void this.刷新存储状态()
@@ -403,7 +411,7 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
           await this.滤镜计算.运行(async (): Promise<void> => {
             this.应用状态(await 计算并保存滤镜(this.本地存储, 状态))
           })
-          await this.清理未引用片段()
+          await 清理未引用历史片段(this.本地存储, this.录制器.切片列表, this.历史栈, this.重做栈)
         },
         录制错误: (错误): void => {
           this.时间轴组件?.设置录制起点(null)
@@ -491,12 +499,7 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
     this.预览组件?.设置视频流(null)
     this.设置录制按钮状态(false)
     if (this.录制器.切片列表.length > 0) this.预览组件?.设置播放列表(this.录制器.切片列表)
-    let 按钮 = this.控制栏按钮?.选择屏幕按钮
-    if (按钮 !== undefined) {
-      按钮.textContent = '选择录制屏幕'
-      按钮.style.backgroundColor = '#2d333b'
-      按钮.style.color = '#adbac7'
-    }
+    重置选择屏幕按钮(this.控制栏按钮?.选择屏幕按钮)
     await this.刷新存储状态()
   }
 
@@ -510,15 +513,6 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
       () => this.当前媒体流 !== null,
       () => this.设置录制按钮状态(false),
     )
-  }
-
-  private async 清理未引用片段(): Promise<void> {
-    let 保留片段 = [
-      ...this.录制器.切片列表,
-      ...this.历史栈.flatMap((状态) => 状态.切片列表),
-      ...this.重做栈.flatMap((状态) => 状态.切片列表),
-    ]
-    await this.本地存储.清理未引用片段(保留片段)
   }
 
   private async 弹出导出设置(): Promise<void> {
