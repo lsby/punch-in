@@ -14,6 +14,7 @@ import {
   Output,
   Quality,
   StreamTarget,
+  VideoEncodingAdditionalOptions,
   canEncodeAudio,
   canEncodeVideo,
 } from 'mediabunny'
@@ -50,7 +51,6 @@ type 视频尺寸 = { width: number; height: number }
 export class 视频导出器 {
   private 当前录制: 当前录制 | null = null
   private 本地存储: 视频本地存储
-  private 录制视频尺寸: 视频尺寸 | null = null
   private 最近每秒字节数 = 10_128_000 / 8
 
   public 正在导出 = false
@@ -69,13 +69,11 @@ export class 视频导出器 {
     let 视频轨道 = stream.getVideoTracks()[0]
     if (视频轨道 === undefined) throw new Error('没有可录制的视频轨道')
     let 设置 = 视频轨道.getSettings()
-    if (this.录制视频尺寸 === null) {
-      this.录制视频尺寸 = (await this.获得现有视频尺寸(现有片段列表)) ?? {
-        width: this.规范视频尺寸(设置.width ?? 1920),
-        height: this.规范视频尺寸(设置.height ?? 1080),
-      }
+    if (设置.width === undefined || 设置.height === undefined) throw new Error('屏幕采集未提供有效的视频尺寸')
+    let 录制视频尺寸 = (await this.获得现有视频尺寸(现有片段列表)) ?? {
+      width: this.规范视频尺寸(设置.width),
+      height: this.规范视频尺寸(设置.height),
     }
-    let 录制视频尺寸 = this.录制视频尺寸
     let 录制帧率 = Math.min(Math.max(1, 设置.frameRate ?? 30), 60)
     let 源宽度 = this.规范视频尺寸(设置.width ?? 录制视频尺寸.width)
     let 源高度 = this.规范视频尺寸(设置.height ?? 录制视频尺寸.height)
@@ -85,11 +83,20 @@ export class 视频导出器 {
         : { width: 录制视频尺寸.width, height: 录制视频尺寸.height, fit: 'contain' }
     let 统计 = { 编码字节数: 0, 开始时间: performance.now() }
     let 视频质量 = new Quality({ bitrate: 视频码率, bitrateMode: 'variable' })
+    // 避开受影响的 Windows 硬件编码路径在频繁关键帧下失效的码率控制。
+    let 视频编码选项: VideoEncodingAdditionalOptions = {
+      hardwareAcceleration: 'prefer-hardware',
+      scalabilityMode: 'L1T3',
+    }
     if (
-      (await canEncodeVideo('avc', { width: 录制视频尺寸.width, height: 录制视频尺寸.height, quality: 视频质量 })) ===
-      false
+      (await canEncodeVideo('avc', {
+        width: 录制视频尺寸.width,
+        height: 录制视频尺寸.height,
+        quality: 视频质量,
+        ...视频编码选项,
+      })) === false
     ) {
-      throw new Error('当前浏览器不支持将此画面编码为 H.264')
+      throw new Error('当前浏览器不支持此画面的高画质 H.264 硬件编码，请尝试较小的录制区域或其他浏览器')
     }
     let 音频轨道 = stream.getAudioTracks()[0]
     let 音频质量 = new Quality({ bitrate: 128_000, bitrateMode: 'variable' })
@@ -114,6 +121,7 @@ export class 视频导出器 {
       {
         codec: 'avc',
         quality: 视频质量,
+        ...视频编码选项,
         keyFrameInterval: 0.1,
         ...(视频变换 === undefined ? {} : { transform: 视频变换 }),
         contentHint: 'detail',
@@ -145,7 +153,7 @@ export class 视频导出器 {
     音频源?.errorPromise.catch((错误: unknown): void => {
       当前.错误 = 错误 instanceof Error ? 错误 : new Error(String(错误))
     })
-    输出.addVideoTrack(视频源)
+    输出.addVideoTrack(视频源, { frameRate: 录制帧率 })
     if (音频源 !== null) 输出.addAudioTrack(音频源)
     try {
       await 输出.start()

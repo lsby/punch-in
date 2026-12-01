@@ -3,7 +3,7 @@ import { 创建空滤镜状态, 视频滤镜状态, 视频编辑滤镜 } from '.
 import { 视频区域, 计算排除 } from '../../../model/video-editing/video-regions'
 import { 组件基类 } from '../../base/base'
 import { 视频混音器组件 } from './video-editor/video-audio-mixer'
-import { 弹出Electron屏幕选择, 弹出浏览器采集设置 } from './video-editor/video-capture-dialog'
+import { 弹出Electron屏幕选择, 弹出浏览器采集设置, 设置屏幕原画采集 } from './video-editor/video-capture-dialog'
 import { 视频音频分析器, 音频轨道来源 } from './video-editor/video-editor-audio'
 import { 绑定滤镜按钮 } from './video-editor/video-editor-filter-controls'
 import { 视频滤镜计算, 计算并保存滤镜 } from './video-editor/video-editor-filters'
@@ -274,6 +274,7 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
           桌面音频轨道 = stream.getAudioTracks()[0] ?? null
           this.是否录制麦克风 = 设置.录制麦克风
         }
+        await 设置屏幕原画采集(stream)
         this.当前媒体流 = stream
         this.是否已暂停录制 = false
         this.当前音频轨道来源 = { 桌面音频轨道, 麦克风轨道: null }

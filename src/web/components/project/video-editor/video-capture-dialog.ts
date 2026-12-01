@@ -4,6 +4,8 @@ import { 开关组件 } from '../../../components/general/form/form-switch'
 import { 关闭模态框, 显示模态框 } from '../../../global/manager/modal-manager'
 import { 创建元素 } from '../../../global/tools/create-element'
 
+export { 设置屏幕原画采集 } from './video-capture-quality'
+
 export type 屏幕选择结果 = { 屏幕ID: string; 录制系统音频: boolean; 录制麦克风: boolean; 视频码率: number }
 export type 浏览器采集设置 = { 录制麦克风: boolean; 视频码率: number }
 
@@ -17,15 +19,23 @@ function 创建码率选择器(当前视频码率: number, 是否锁定视频码
     })),
     值: String(当前视频码率),
     禁用: 是否锁定视频码率,
+    可访问名称: '视频目标码率',
     宿主样式: { width: '140px' },
   })
   let 标签 = 创建元素('span', {
     textContent: '视频码率',
-    style: { color: '#e5e7eb', fontSize: '14px', whiteSpace: 'nowrap' },
+    style: { color: 'var(--文字颜色)', fontSize: '14px', whiteSpace: 'nowrap' },
   })
-  let 元素 = 创建元素('div', { style: { display: 'flex', alignItems: 'center', gap: '8px' } })
-  元素.append(标签, 下拉框)
-  if (是否锁定视频码率) 元素.title = '首段录制开始后不能切换码率'
+  let 选择行 = 创建元素('div', { style: { display: 'flex', alignItems: 'center', gap: '8px' } })
+  选择行.append(标签, 下拉框)
+  let 说明 = 创建元素('div', {
+    textContent: 是否锁定视频码率
+      ? '首段录制后码率已锁定。新建录制可重新选择。'
+      : '采用可变码率，实际平均码率随画面内容变化。4K 录屏可选择更高码率保留细节。',
+    style: { color: 'var(--次要文字颜色)', fontSize: '12px', lineHeight: '1.5' },
+  })
+  let 元素 = 创建元素('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px' } })
+  元素.append(选择行, 说明)
   return { 元素, 获得码率: (): number => Number(下拉框.获得值()) }
 }
 
