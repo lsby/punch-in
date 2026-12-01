@@ -1,4 +1,5 @@
 import { 创建元素 } from '../../../global/tools/create-element'
+import { 设置仅点击按钮 } from './video-editor-feedback'
 
 export type 控制栏按钮集合 = {
   控制栏: HTMLElement
@@ -124,6 +125,19 @@ export function 创建控制栏(判断是否正在录制: () => boolean): 控制
     `,
   })
 
+  for (let 按钮 of [
+    录制按钮,
+    撤销按钮,
+    重做按钮,
+    选择屏幕按钮,
+    切换混音器按钮,
+    自动剪辑按钮,
+    声音归一化按钮,
+    存储按钮,
+    导出按钮,
+  ]) {
+    设置仅点击按钮(按钮)
+  }
   顶部控制栏.append(
     响应式样式,
     录制按钮,

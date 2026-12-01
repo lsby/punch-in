@@ -1,5 +1,6 @@
 import { 创建元素 } from '../../../global/tools/create-element'
 import { 创建图标 } from '../../general/base/icon'
+import { 设置仅点击按钮 } from './video-editor-feedback'
 
 export type 时间轴UI元素 = {
   容器: HTMLElement
@@ -139,6 +140,7 @@ export function 构建时间轴UI(shadow: ShadowRoot): 时间轴UI元素 {
     },
   })
   分割按钮.setAttribute('aria-label', '在播放头处分割')
+  设置仅点击按钮(分割按钮)
   let 剪刀图标 = 创建图标('scissors', 16)
   剪刀图标.style.transform = 'rotate(-90deg)'
   分割按钮.append(剪刀图标)
@@ -188,9 +190,8 @@ export function 构建时间轴UI(shadow: ShadowRoot): 时间轴UI元素 {
   let 全局样式 = 创建元素('style', {
     textContent: `
       .timeline-split-button { cursor: pointer; opacity: 0; pointer-events: none; transition: background-color 120ms; }
-      .timeline-split-button[data-near-playhead='true'], .timeline-split-button:focus-visible { opacity: 1; pointer-events: auto; }
+      .timeline-split-button[data-near-playhead='true'] { opacity: 1; pointer-events: auto; }
       .timeline-split-button:hover:enabled { background-color: var(--错误前景) !important; }
-      .timeline-split-button:focus-visible { outline: 2px solid var(--文字颜色); outline-offset: 3px; }
       .timeline-split-button:disabled { cursor: default; }
       @media (hover: none) {
         .timeline-split-button { opacity: 1; pointer-events: auto; }
