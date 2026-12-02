@@ -4,7 +4,7 @@ import { 自动剪辑配置Schema, type 自动剪辑配置 } from './video-edito
 import { 确认滤镜操作 } from './video-filter-confirm'
 
 export async function 打开自动剪辑配置(
-  获得状态: () => { 配置: 自动剪辑配置 | null; 有手动操作: boolean },
+  获得状态: () => { 配置: 自动剪辑配置 | null },
   开启命令: (配置: 自动剪辑配置) => Promise<void>,
   取消命令: () => Promise<void>,
 ): Promise<void> {
@@ -166,14 +166,12 @@ export async function 打开自动剪辑配置(
             错误提示.style.display = 'block'
             return
           }
-          let 确认 =
-            状态.有手动操作 === false ||
-            (await 确认滤镜操作(
-              '覆盖现有手动剪辑？',
-              '开启后，现有的手动切分和显示、隐藏调整将被清除，并按选定规则重新剪辑。\n如果声音归一化已开启，将按新的片段重新计算音量。',
-              '保留手动剪辑',
-              '确认开启自动剪辑',
-            ))
+          let 确认 = await 确认滤镜操作(
+            '开启自动剪辑？',
+            '开启后将按选定规则重新剪辑，现有的手动切分和显示、隐藏调整（如有）将被清除。\n如果声音归一化已开启，将按新的片段重新计算音量。',
+            '暂不开启',
+            '确认开启自动剪辑',
+          )
           if (确认 === true && 已关闭 === false && 获得状态().配置 === null) await 开启命令(解析结果.data)
         }
       } catch (错误) {
