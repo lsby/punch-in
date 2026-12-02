@@ -1,4 +1,4 @@
-import { 显示模态框 } from '../../../global/manager/modal-manager'
+import { 显示模态框, type 模态框句柄 } from '../../../global/manager/modal-manager'
 import { 创建元素 } from '../../../global/tools/create-element'
 
 export async function 打开声音归一化(
@@ -27,6 +27,7 @@ export async function 打开声音归一化(
     按钮.style.borderRadius = '6px'
     let 已关闭 = false
     let 正在执行 = false
+    let 句柄: 模态框句柄 | null = null
     let 更新状态 = (): void => {
       let 已开启 = 获得开启()
       按钮.textContent = 已开启 ? '取消归一化' : '开启归一化'
@@ -46,6 +47,7 @@ export async function 打开声音归一化(
           进度.textContent = 文本
         })
         进度.textContent = ''
+        if (已关闭 === false) await 句柄?.关闭()
       } catch (错误) {
         let 消息 = `处理失败：${String(错误)}`
         if (已关闭 === true) alert(消息)
@@ -61,7 +63,7 @@ export async function 打开声音归一化(
     操作行.append(按钮)
     容器.append(说明, 状态说明, 进度, 操作行)
     更新状态()
-    显示模态框(
+    句柄 = 显示模态框(
       {
         标题: '声音归一化',
         宽度: '520px',
