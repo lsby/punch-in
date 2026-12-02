@@ -88,6 +88,24 @@ export class 视频编辑滤镜 {
     })
   }
 
+  public 适应插入(插入点: number, 时长: number): void {
+    z.number().finite().nonnegative().parse(插入点)
+    z.number().finite().nonnegative().parse(时长)
+    this.状态.手动操作 = this.状态.手动操作.flatMap((操作): 手动剪辑操作[] => {
+      switch (操作.类型) {
+        case '分割':
+          return 操作.时间 < 插入点 ? [操作] : [{ ...操作, 时间: 操作.时间 + 时长 }]
+        case '显隐':
+          if (操作.end <= 插入点) return [操作]
+          if (操作.start >= 插入点) return [{ ...操作, start: 操作.start + 时长, end: 操作.end + 时长 }]
+          return [
+            { ...操作, end: 插入点 },
+            { ...操作, start: 插入点 + 时长, end: 操作.end + 时长 },
+          ]
+      }
+    })
+  }
+
   public 计算区域(时长: number, 原始波形: number[]): 视频区域[] {
     let 区域 = 创建区域(时长)
     z.array(z.number().finite().nonnegative()).parse(原始波形)

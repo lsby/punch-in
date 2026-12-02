@@ -1,6 +1,7 @@
 import { StreamTargetChunk } from 'mediabunny'
 import { 音量调整 } from '../../../../model/video-editing/audio-normalization'
 import { 视频滤镜状态, 视频编辑滤镜 } from '../../../../model/video-editing/video-filters'
+import { 插入时移音量调整, 插入时间轴片段, 插入波形 } from '../../../../model/video-editing/video-insert'
 import { 视频区域 } from '../../../../model/video-editing/video-regions'
 import { 会话清单Schema, 创建空录制会话, 录制会话清单 } from '../../../../model/video-editing/video-session'
 import { 持久视频片段, 视频片段 } from './video-editor-media'
@@ -8,6 +9,9 @@ import { 写入清单文件, 读取录制清单 } from './video-storage-migratio
 import { 生成文件波形 } from './video-storage-waveform'
 
 export type { 录制会话清单 } from '../../../../model/video-editing/video-session'
+export type 录制模式 = '续录' | '插入'
+
+let 根目录名称 = 'punch-in-recordings'
 
 export type 存储统计 = {
   录制字节数: number
@@ -123,9 +127,7 @@ export class 视频本地存储 {
   }> {
     await this.获得占用锁()
     try {
-      this.根目录 = await (
-        await navigator.storage.getDirectory()
-      ).getDirectoryHandle('punch-in-recordings', { create: true })
+      this.根目录 = await (await navigator.storage.getDirectory()).getDirectoryHandle(根目录名称, { create: true })
       await navigator.storage.persist()
       let 清单列表 = await 读取录制清单(this.根目录)
       this.当前清单 = 清单列表.sort((a, b) => b.更新时间 - a.更新时间)[0] ?? this.创建空清单()
@@ -166,14 +168,26 @@ export class 视频本地存储 {
     return new 视频编辑滤镜(this.当前清单.滤镜状态).获得状态()
   }
 
+  public async 清除全部录制数据(): Promise<void> {
+    await this.获得占用锁()
+    try {
+      let 根目录 = await (await navigator.storage.getDirectory()).getDirectoryHandle(根目录名称, { create: true })
+      for await (let [名称] of 根目录.entries()) await 根目录.removeEntry(名称, { recursive: true })
+    } finally {
+      await this.关闭()
+    }
+  }
+
   public async 开始片段(
     start: number,
+    模式: 录制模式,
   ): Promise<{ id: string; 文件名: string; 可写流: WritableStream<StreamTargetChunk> }> {
     if (this.当前清单 === null) throw new Error('本地录制存储尚未初始化')
     if (this.当前清单.进行中片段 !== undefined) throw new Error('上一次录制仍在等待恢复，请刷新页面后重试')
     let id = crypto.randomUUID()
     let 文件名 = `${id}.mp4`
-    this.当前清单.进行中片段 = { id, 文件名, start, 开始时间: Date.now() }
+    if (start > this.计算时长(this.当前清单.片段列表)) throw new Error('录制起点超出视频时长')
+    this.当前清单.进行中片段 = { id, 文件名, start, 开始时间: Date.now(), 模式 }
     this.当前清单.更新时间 = Date.now()
     await this.保存清单()
     return { id, 文件名, 可写流: new OPFS录制可写流(this.当前清单.会话ID, 文件名).创建流() }
@@ -191,22 +205,16 @@ export class 视频本地存储 {
     if (进行中 === undefined || 进行中.id !== id || 进行中.文件名 !== 文件名 || 进行中.start !== start)
       throw new Error('完成的录制与进行中片段不一致')
     let 文件 = await this.获得文件(this.当前清单.会话ID, 文件名)
-    let 新片段: 持久视频片段 = { id, 会话ID: this.当前清单.会话ID, 文件名, start, duration, 字节数: 文件.size }
-    let 新片段列表 = this.截断片段(this.当前清单.片段列表, start)
-    新片段列表.push(新片段)
-    let 滤镜 = new 视频编辑滤镜(this.当前清单.滤镜状态)
-    滤镜.适应补录(start)
-    this.当前清单 = 会话清单Schema.parse({
-      ...this.当前清单,
-      区域列表: 滤镜.计算区域(start + duration, 波形数据),
-      滤镜状态: 滤镜.获得状态(),
-      音量调整: this.截断音量调整(this.当前清单.音量调整, start),
-      片段列表: 新片段列表,
-      实时波形数据: 波形数据,
-      进行中片段: undefined,
-      已导出: false,
-      更新时间: Date.now(),
-    })
+    let 新片段: 持久视频片段 = {
+      id,
+      会话ID: this.当前清单.会话ID,
+      文件名,
+      start,
+      duration,
+      源起点: 0,
+      字节数: 文件.size,
+    }
+    this.当前清单 = this.合并完成片段(this.当前清单, 进行中.模式, 新片段, 波形数据)
     await this.保存清单()
     return this.构建运行时片段(this.当前清单.片段列表)
   }
@@ -364,6 +372,39 @@ export class 视频本地存储 {
     return 结果
   }
 
+  private 计算时长(片段列表: 持久视频片段[]): number {
+    return 片段列表.reduce((结束, 片段) => Math.max(结束, 片段.start + 片段.duration), 0)
+  }
+
+  private 合并完成片段(清单: 录制会话清单, 模式: 录制模式, 新片段: 持久视频片段, 波形数据: number[]): 录制会话清单 {
+    let 滤镜 = new 视频编辑滤镜(清单.滤镜状态)
+    let 片段列表: 持久视频片段[]
+    let 音量调整: 音量调整[]
+    switch (模式) {
+      case '续录':
+        片段列表 = [...this.截断片段(清单.片段列表, 新片段.start), 新片段]
+        音量调整 = this.截断音量调整(清单.音量调整, 新片段.start)
+        滤镜.适应补录(新片段.start)
+        break
+      case '插入':
+        片段列表 = 插入时间轴片段(清单.片段列表, 新片段.start, 新片段)
+        音量调整 = 插入时移音量调整(清单.音量调整, 新片段.start, 新片段.duration)
+        滤镜.适应插入(新片段.start, 新片段.duration)
+        break
+    }
+    return 会话清单Schema.parse({
+      ...清单,
+      区域列表: 滤镜.计算区域(this.计算时长(片段列表), 波形数据),
+      滤镜状态: 滤镜.获得状态(),
+      音量调整,
+      片段列表,
+      实时波形数据: 波形数据,
+      进行中片段: undefined,
+      已导出: false,
+      更新时间: Date.now(),
+    })
+  }
+
   private 截断片段(片段列表: 持久视频片段[], start: number): 持久视频片段[] {
     let 结果: 持久视频片段[] = []
     for (let 片段 of 片段列表) {
@@ -420,26 +461,26 @@ export class 视频本地存储 {
       文件名: 进行中.文件名,
       start: 进行中.start,
       duration,
+      源起点: 0,
       字节数: 文件.size,
     }
-    let 保留波形长度 = Math.floor(进行中.start * 100)
-    let 新波形数据 = this.当前清单.实时波形数据.slice(0, 保留波形长度)
-    while (新波形数据.length < 保留波形长度) 新波形数据.push(0)
-    新波形数据 = 新波形数据.concat(await 生成文件波形(文件, duration, 100))
-    新波形数据 = 新波形数据.slice(0, Math.floor((进行中.start + duration) * 100))
-    let 滤镜 = new 视频编辑滤镜(this.当前清单.滤镜状态)
-    滤镜.适应补录(进行中.start)
-    this.当前清单 = 会话清单Schema.parse({
-      ...this.当前清单,
-      片段列表: [...this.截断片段(this.当前清单.片段列表, 进行中.start), 新片段],
-      区域列表: 滤镜.计算区域(进行中.start + duration, 新波形数据),
-      滤镜状态: 滤镜.获得状态(),
-      音量调整: this.截断音量调整(this.当前清单.音量调整, 进行中.start),
-      实时波形数据: 新波形数据,
-      进行中片段: undefined,
-      已导出: false,
-      更新时间: Date.now(),
-    })
+    let 起点索引 = Math.floor(进行中.start * 100)
+    let 新录制波形 = (await 生成文件波形(文件, duration, 100)).slice(
+      0,
+      Math.floor((进行中.start + duration) * 100) - 起点索引,
+    )
+    let 原波形 = [...this.当前清单.实时波形数据]
+    while (原波形.length < 起点索引) 原波形.push(0)
+    let 新波形数据: number[]
+    switch (进行中.模式) {
+      case '续录':
+        新波形数据 = [...原波形.slice(0, 起点索引), ...新录制波形]
+        break
+      case '插入':
+        新波形数据 = 插入波形(原波形, 进行中.start, 新录制波形, 100)
+        break
+    }
+    this.当前清单 = this.合并完成片段(this.当前清单, 进行中.模式, 新片段, 新波形数据)
     return '检测到上次未完成收尾的录制，已自动恢复有效内容。'
   }
 

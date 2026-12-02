@@ -1,4 +1,4 @@
-import { EncodedPacket, EncodedPacketSink } from 'mediabunny'
+import { ALL_FORMATS, BlobSource, EncodedPacket, EncodedPacketSink, Input } from 'mediabunny'
 import { 视频片段 } from './video-editor-media'
 import type { 时间范围 } from './video-exporter'
 
@@ -12,11 +12,13 @@ export async function 对齐并合并保留范围(
 ): Promise<可封装范围[]> {
   let 结果: 可封装范围[] = []
   for (let 保留范围 of 保留范围列表) {
-    let 期望起点 = Math.max(0, 保留范围.start - 片段.start)
-    let 期望终点 = Math.min(片段.duration, 保留范围.end - 片段.start)
+    let 期望起点 = Math.max(片段.源起点, 保留范围.start - 片段.start + 片段.源起点)
+    let 期望终点 = Math.min(片段.源起点 + 片段.duration, 保留范围.end - 片段.start + 片段.源起点)
     if (期望终点 <= 期望起点) continue
-    let 起始关键帧 = await 视频Sink.getKeyPacket(期望起点, { verifyKeyPackets: true })
-    if (起始关键帧 === null) return await 获得整段可封装范围(片段.duration, 视频Sink, 音频Sink)
+    // 期望起点早于文件首个关键帧时, 从文件首包开始封装
+    let 起始关键帧 =
+      (await 视频Sink.getKeyPacket(期望起点, { verifyKeyPackets: true })) ?? (await 视频Sink.getFirstPacket())
+    if (起始关键帧 === null) continue
     let 实际起点 = 起始关键帧.timestamp
     let 实际终点 = 期望终点
     if (音频Sink !== null) {
@@ -39,20 +41,35 @@ export async function 对齐并合并保留范围(
   return 结果
 }
 
-async function 获得整段可封装范围(
-  片段时长: number,
-  视频Sink: EncodedPacketSink,
-  音频Sink: EncodedPacketSink | null,
-): Promise<可封装范围[]> {
-  let 起始视频包 = await 视频Sink.getFirstPacket()
-  if (起始视频包 === null) return []
-  let 实际起点 = 起始视频包.timestamp
-  let 实际终点 = 片段时长
-  if (音频Sink !== null) {
-    let 音频起始包 = await 音频Sink.getFirstPacket()
-    let 音频结束包 = await 音频Sink.getPacket(Infinity)
-    if (音频起始包 !== null) 实际起点 = Math.min(实际起点, 音频起始包.timestamp)
-    if (音频结束包 !== null) 实际终点 = Math.max(实际终点, 音频结束包.timestamp + 音频结束包.duration)
+/**
+ * 把时间轴上的插入点对齐到所在片段最近的视频关键帧, 让切开的前后两段都能从关键帧无损封装.
+ */
+export async function 对齐插入点到关键帧(
+  片段列表: 视频片段[],
+  插入点: number,
+  获得文件: (片段: 视频片段) => Promise<File>,
+): Promise<number> {
+  let 片段 = 片段列表.find((项) => 插入点 > 项.start && 插入点 < 项.start + 项.duration)
+  if (片段 === undefined) return 插入点
+  let 输入 = new Input({ formats: ALL_FORMATS, source: new BlobSource(await 获得文件(片段)) })
+  try {
+    let 视频轨道 = await 输入.getPrimaryVideoTrack()
+    if (视频轨道 === null) throw new Error('录制片段没有视频轨道，无法定位插入点')
+    let sink = new EncodedPacketSink(视频轨道)
+    let 局部时间 = 插入点 - 片段.start + 片段.源起点
+    let 前关键帧 = await sink.getKeyPacket(局部时间, { verifyKeyPackets: true })
+    let 后关键帧 =
+      前关键帧 === null
+        ? await sink.getFirstPacket()
+        : await sink.getNextKeyPacket(前关键帧, { verifyKeyPackets: true })
+    let 下限 = 片段.源起点
+    let 上限 = 片段.源起点 + 片段.duration
+    let 候选列表 = [下限, 上限, 前关键帧?.timestamp, 后关键帧?.timestamp].filter(
+      (时间): 时间 is number => 时间 !== undefined && 时间 >= 下限 && 时间 <= 上限,
+    )
+    let 最近 = 候选列表.reduce((左, 右) => (Math.abs(右 - 局部时间) < Math.abs(左 - 局部时间) ? 右 : 左))
+    return 片段.start + 最近 - 片段.源起点
+  } finally {
+    输入.dispose()
   }
-  return [{ start: 实际起点, end: 实际终点, 起始视频包 }]
 }

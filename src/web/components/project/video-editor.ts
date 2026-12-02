@@ -1,10 +1,11 @@
 import { 音量调整 } from '../../../model/video-editing/audio-normalization'
 import { 创建空滤镜状态, 视频滤镜状态, 视频编辑滤镜 } from '../../../model/video-editing/video-filters'
+import { 计算时间轴时长 } from '../../../model/video-editing/video-insert'
 import { 视频区域, 计算排除 } from '../../../model/video-editing/video-regions'
 import { 组件基类 } from '../../base/base'
 import { 视频混音器组件 } from './video-editor/video-audio-mixer'
-import { 弹出Electron屏幕选择, 弹出浏览器采集设置, 设置屏幕原画采集 } from './video-editor/video-capture-dialog'
 import { 视频音频分析器, 音频轨道来源 } from './video-editor/video-editor-audio'
+import { 获取麦克风轨道, 选择并采集屏幕 } from './video-editor/video-editor-capture'
 import { 绑定滤镜按钮 } from './video-editor/video-editor-filter-controls'
 import { 视频滤镜计算, 计算并保存滤镜 } from './video-editor/video-editor-filters'
 import { 历史状态, 清理未引用历史片段, 编辑器状态, 限制历史内存 } from './video-editor/video-editor-history'
@@ -18,10 +19,13 @@ import {
   重置选择屏幕按钮,
 } from './video-editor/video-editor-ui'
 import { 显示视频导出面板 } from './video-editor/video-export-dialog'
+import { 对齐插入点到关键帧 } from './video-editor/video-exporter-range'
 import { 检查并显示首次使用须知 } from './video-editor/video-notice-dialog'
 import { 视频预览组件 } from './video-editor/video-preview'
-import { 视频本地存储 } from './video-editor/video-storage'
+import { 录制模式, 视频本地存储 } from './video-editor/video-storage'
+import { 录制清单不兼容错误 } from './video-editor/video-storage-migration'
 import { 显示存储管理面板 } from './video-editor/video-storage-panel'
+import { 提示清除不兼容录制 } from './video-editor/video-storage-reset-dialog'
 import { 视频存储状态 } from './video-editor/video-storage-status'
 import { 视频时间轴组件 } from './video-editor/video-timeline'
 
@@ -46,7 +50,7 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
   private 控制栏按钮: 控制栏按钮集合 | null = null
   private 存储刷新定时器: number | null = null
   private 录制启动任务: Promise<void> | null = null
-  private 是否已暂停录制 = false
+  private 当前录制模式: 录制模式 | null = null
 
   private 历史栈: 历史状态[] = []
   private 重做栈: 历史状态[] = []
@@ -103,6 +107,7 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
     this.重新计算排除片段()
 
     this.时间轴组件?.同步进度(状态.当前时间)
+    this.刷新录制按钮(状态.当前时间)
   }
 
   private async 执行历史切换(来源: 历史状态[], 目标: 历史状态[]): Promise<void> {
@@ -159,8 +164,11 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
     let { 容器, 混音器包装 } = 构建编辑器主体(按钮集.控制栏, this.预览组件, this.时间轴组件, this.混音器组件)
     this.shadow.append(容器)
 
-    let 恢复状态 = await this.本地存储.初始化().catch((错误: unknown) => {
-      alert(`本地录制存储初始化失败：${String(错误)}`)
+    let 恢复状态 = await this.本地存储.初始化().catch(async (错误: unknown) => {
+      if (错误 instanceof 录制清单不兼容错误) {
+        console.error(错误)
+        await 提示清除不兼容录制(this.本地存储)
+      } else alert(`本地录制存储初始化失败：${String(错误)}`)
       throw 错误
     })
     let 状态: 编辑器状态 = {
@@ -169,7 +177,7 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
       区域列表: 恢复状态.区域列表,
       音量调整: 恢复状态.音量调整,
       滤镜状态: 恢复状态.滤镜状态,
-      当前时间: 恢复状态.片段列表.reduce((结束, 片段) => Math.max(结束, 片段.start + 片段.duration), 0),
+      当前时间: 计算时间轴时长(恢复状态.片段列表),
     }
     this.采用源状态(状态)
     this.滤镜需要重算 = true
@@ -180,6 +188,7 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
       this.预览组件.设置允许播放(false, '滤镜更新失败')
       alert(`录制已加载，滤镜更新失败：${String(错误)}。可取消相关滤镜或刷新后重试。`)
     }
+    this.刷新录制按钮()
     if (恢复状态.恢复提示 !== null) alert(恢复状态.恢复提示)
     await 检查并显示首次使用须知()
     await 清理未引用历史片段(this.本地存储, this.录制器.切片列表, this.历史栈, this.重做栈)
@@ -261,30 +270,11 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
         return
       }
       try {
-        let stream: MediaStream
-        let 桌面音频轨道: MediaStreamTrack | null = null
-        if (window.electronAPI?.获取屏幕列表 !== undefined) {
-          let 结果 = await 弹出Electron屏幕选择(this.录制器.获得视频码率(), this.录制器.视频码率是否已锁定())
-          if (结果 === null) return
-          this.录制器.设置视频码率(结果.视频码率)
-          let constraints: any = {
-            audio: 结果.录制系统音频 ? { mandatory: { chromeMediaSource: 'desktop' } } : false,
-            video: { mandatory: { chromeMediaSource: 'desktop', chromeMediaSourceId: 结果.屏幕ID } },
-          }
-          stream = await navigator.mediaDevices.getUserMedia(constraints)
-          桌面音频轨道 = stream.getAudioTracks()[0] ?? null
-          this.是否录制麦克风 = 结果.录制麦克风
-        } else {
-          let 设置 = await 弹出浏览器采集设置(this.录制器.获得视频码率(), this.录制器.视频码率是否已锁定())
-          if (设置 === null) return
-          this.录制器.设置视频码率(设置.视频码率)
-          stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true })
-          桌面音频轨道 = stream.getAudioTracks()[0] ?? null
-          this.是否录制麦克风 = 设置.录制麦克风
-        }
-        await 设置屏幕原画采集(stream)
+        let 采集 = await 选择并采集屏幕(this.录制器)
+        if (采集 === null) return
+        let { stream, 桌面音频轨道 } = 采集
+        this.是否录制麦克风 = 采集.录制麦克风
         this.当前媒体流 = stream
-        this.是否已暂停录制 = false
         this.当前音频轨道来源 = { 桌面音频轨道, 麦克风轨道: null }
         let 视频轨道 = stream.getVideoTracks()[0]
         if (视频轨道 !== undefined) {
@@ -305,32 +295,12 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
       }
     }
 
+    按钮集.插入录制按钮.onclick = async (): Promise<void> => {
+      await this.点击录制(按钮集, '插入')
+    }
+
     按钮集.录制按钮.onclick = async (): Promise<void> => {
-      if (this.录制器.是否正在录制()) {
-        按钮集.录制按钮.disabled = true
-        按钮集.录制按钮.textContent = '正在暂停'
-        try {
-          await this.录制器.停止()
-        } catch (错误) {
-          alert(`暂停录制失败: ${String(错误)}`)
-        } finally {
-          this.设置录制按钮状态(false)
-          await this.刷新存储状态()
-        }
-        return
-      }
-      if (this.是否忙碌()) return
-      if (this.当前媒体流 === null) {
-        alert('请先选择屏幕')
-        return
-      }
-      let 启动任务 = this.开始当前录制(按钮集)
-      this.录制启动任务 = 启动任务
-      try {
-        await 启动任务
-      } finally {
-        if (this.录制启动任务 === 启动任务) this.录制启动任务 = null
-      }
+      await this.点击录制(按钮集, '续录')
     }
 
     this.时间轴组件.监听发出事件('区域切换', async (e): Promise<void> => {
@@ -350,10 +320,12 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
     this.预览组件.监听发出事件('进度变化', async (e): Promise<void> => {
       if (this.滤镜计算.正在运行() || this.录制器.获得阶段() !== '空闲') return
       this.时间轴组件?.同步进度(e.detail)
+      this.刷新录制按钮(e.detail)
     })
 
     this.时间轴组件.监听发出事件('进度跳转', async (e): Promise<void> => {
       this.预览组件?.跳转(e.detail)
+      if (this.是否忙碌() === false) this.刷新录制按钮(e.detail)
     })
     window.addEventListener('keydown', this.历史快捷键监听器)
   }
@@ -373,12 +345,52 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
     }
   }
 
-  private async 开始当前录制(按钮集: 控制栏按钮集合): Promise<void> {
-    let 录制起点 = this.时间轴组件?.获取当前时间() ?? 0
-    let 录制前状态 = { ...this.创建历史状态(), 当前时间: 录制起点 }
+  private async 点击录制(按钮集: 控制栏按钮集合, 模式: 录制模式): Promise<void> {
+    if (this.录制器.是否正在录制()) {
+      按钮集.录制按钮.disabled = true
+      按钮集.录制按钮.textContent = this.当前录制模式 === '插入' ? '正在结束' : '正在暂停'
+      try {
+        await this.录制器.停止()
+      } catch (错误) {
+        alert(`暂停录制失败: ${String(错误)}`)
+      } finally {
+        this.刷新录制按钮()
+        await this.刷新存储状态()
+      }
+      return
+    }
+    if (this.是否忙碌()) return
+    if (this.当前媒体流 === null) {
+      alert('请先选择屏幕')
+      return
+    }
+    let 启动任务 = this.开始当前录制(按钮集, 模式)
+    this.录制启动任务 = 启动任务
+    try {
+      await 启动任务
+    } finally {
+      if (this.录制启动任务 === 启动任务) this.录制启动任务 = null
+    }
+  }
+
+  private async 开始当前录制(按钮集: 控制栏按钮集合, 模式: 录制模式): Promise<void> {
     按钮集.录制按钮.disabled = true
+    按钮集.插入录制按钮.disabled = true
     按钮集.录制按钮.textContent = '正在启动'
     try {
+      let 播放头时间 = this.时间轴组件?.获取当前时间() ?? 0
+      let 录制起点: number
+      switch (模式) {
+        case '续录':
+          录制起点 = 播放头时间
+          break
+        case '插入':
+          录制起点 = await 对齐插入点到关键帧(this.录制器.切片列表, 播放头时间, (片段) =>
+            this.本地存储.获得文件(片段.会话ID, 片段.文件名),
+          )
+          break
+      }
+      let 录制前状态 = { ...this.创建历史状态(), 当前时间: 录制起点 }
       await this.启动麦克风采集()
       await this.音频分析器.等待音频就绪()
       let 当前媒体流 = this.当前媒体流
@@ -386,70 +398,63 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
       let 混音流 = this.音频分析器.获得混音后的流(当前媒体流)
       this.预览组件?.设置视频流(当前媒体流)
       this.时间轴组件?.同步进度(录制起点)
-      await this.录制器.开始录制(混音流, {
-        获取当前时间: (): number => 录制起点,
-        提取波形样本: (): number[] => this.音频分析器.提取波形样本(),
-        同步时间轴: (波形数据, 采样率, 当前时间): void => {
-          this.时间轴组件?.更新实时峰值数据(波形数据, 采样率)
-          this.时间轴组件?.同步进度(当前时间)
+      await this.录制器.开始录制(
+        混音流,
+        {
+          获取当前时间: (): number => 录制起点,
+          提取波形样本: (): number[] => this.音频分析器.提取波形样本(),
+          同步时间轴: (波形数据, 采样率, 当前时间): void => {
+            this.时间轴组件?.更新实时峰值数据(波形数据, 采样率)
+            this.时间轴组件?.同步进度(当前时间)
+          },
+          录制完成: async (新切片列表, 波形数据, 结束时间): Promise<void> => {
+            this.时间轴组件?.设置录制起点(null)
+            this.预览组件?.设置视频流(null)
+            this.滤镜需要重算 = true
+            let 状态: 编辑器状态 = {
+              切片列表: 新切片列表,
+              实时波形数据: 波形数据,
+              当前时间: 结束时间,
+              区域列表: this.本地存储.获得剪辑区域(),
+              音量调整: this.本地存储.获得音量调整(),
+              滤镜状态: this.本地存储.获得滤镜状态(),
+            }
+            this.采用源状态(状态)
+            this.预览组件?.设置允许播放(false)
+            await this.滤镜计算.运行(async (): Promise<void> => {
+              this.应用状态(await 计算并保存滤镜(this.本地存储, 状态))
+            })
+            await 清理未引用历史片段(this.本地存储, this.录制器.切片列表, this.历史栈, this.重做栈)
+          },
+          录制错误: (错误): void => {
+            this.时间轴组件?.设置录制起点(null)
+            this.刷新录制按钮()
+            if (this.滤镜需要重算) this.预览组件?.设置允许播放(false, '滤镜更新失败')
+            alert(
+              this.滤镜需要重算
+                ? `录制已保存，滤镜更新失败：${错误.message}。请取消滤镜或刷新页面后重试。`
+                : `录制失败: ${错误.message}`,
+            )
+          },
         },
-        录制完成: async (新切片列表, 波形数据, 结束时间): Promise<void> => {
-          this.时间轴组件?.设置录制起点(null)
-          this.是否已暂停录制 = true
-          this.预览组件?.设置视频流(null)
-          this.滤镜需要重算 = true
-          let 状态: 编辑器状态 = {
-            切片列表: 新切片列表,
-            实时波形数据: 波形数据,
-            当前时间: 结束时间,
-            区域列表: this.本地存储.获得剪辑区域(),
-            音量调整: this.本地存储.获得音量调整(),
-            滤镜状态: this.本地存储.获得滤镜状态(),
-          }
-          this.采用源状态(状态)
-          this.预览组件?.设置允许播放(false)
-          await this.滤镜计算.运行(async (): Promise<void> => {
-            this.应用状态(await 计算并保存滤镜(this.本地存储, 状态))
-          })
-          await 清理未引用历史片段(this.本地存储, this.录制器.切片列表, this.历史栈, this.重做栈)
-        },
-        录制错误: (错误): void => {
-          this.时间轴组件?.设置录制起点(null)
-          this.设置录制按钮状态(false)
-          if (this.滤镜需要重算) this.预览组件?.设置允许播放(false, '滤镜更新失败')
-          alert(
-            this.滤镜需要重算
-              ? `录制已保存，滤镜更新失败：${错误.message}。请取消滤镜或刷新页面后重试。`
-              : `录制失败: ${错误.message}`,
-          )
-        },
-      })
+        模式,
+      )
+      this.当前录制模式 = 模式
       this.时间轴组件?.设置录制起点(录制起点)
       this.历史栈.push(录制前状态)
       this.重做栈 = []
       限制历史内存(this.历史栈, this.重做栈)
-      this.设置录制按钮状态(true)
+      this.刷新录制按钮()
     } catch (错误) {
       if (this.当前媒体流 !== null) this.预览组件?.设置视频流(this.当前媒体流)
-      this.设置录制按钮状态(false)
+      this.刷新录制按钮()
       alert(`开始录制失败: ${String(错误)}`)
-    }
-  }
-
-  private async 获取麦克风轨道(): Promise<MediaStreamTrack> {
-    try {
-      let 麦克风流 = await navigator.mediaDevices.getUserMedia({ audio: true })
-      let 麦克风轨道 = 麦克风流.getAudioTracks()[0]
-      if (麦克风轨道 === undefined) throw new Error('没有可用的麦克风音轨')
-      return 麦克风轨道
-    } catch (错误) {
-      throw new Error(`获取麦克风失败或未授权: ${String(错误)}`)
     }
   }
 
   private async 启动麦克风采集(): Promise<void> {
     if (this.是否录制麦克风 === false || this.当前媒体流 === null || this.当前音频轨道来源.麦克风轨道 !== null) return
-    let 麦克风轨道 = await this.获取麦克风轨道()
+    let 麦克风轨道 = await 获取麦克风轨道()
     this.当前媒体流.addTrack(麦克风轨道)
     this.当前音频轨道来源 = { ...this.当前音频轨道来源, 麦克风轨道 }
     try {
@@ -487,7 +492,6 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
     let stream = this.当前媒体流
     this.当前媒体流 = null
     this.是否录制麦克风 = false
-    this.是否已暂停录制 = false
     this.当前音频轨道来源 = { 桌面音频轨道: null, 麦克风轨道: null }
     if (stream !== null) {
       for (let track of stream.getTracks()) {
@@ -497,21 +501,23 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
     }
     await this.音频分析器.停止()
     this.预览组件?.设置视频流(null)
-    this.设置录制按钮状态(false)
+    this.刷新录制按钮()
     if (this.录制器.切片列表.length > 0) this.预览组件?.设置播放列表(this.录制器.切片列表)
     重置选择屏幕按钮(this.控制栏按钮?.选择屏幕按钮)
     await this.刷新存储状态()
   }
 
-  private 设置录制按钮状态(正在录制: boolean): void {
-    设置录制按钮状态(this.控制栏按钮?.录制按钮, 正在录制, this.是否已暂停录制 && this.当前媒体流 !== null)
+  private 刷新录制按钮(播放头: number = this.时间轴组件?.获取当前时间() ?? 0): void {
+    let 模式 = this.录制器.是否正在录制() ? this.当前录制模式 : null
+    let 时长 = 计算时间轴时长(this.录制器.切片列表)
+    设置录制按钮状态(this.控制栏按钮, 模式 === null ? { 类型: '空闲', 时长, 播放头 } : { 类型: '录制中', 模式 })
   }
 
   private async 刷新存储状态(): Promise<void> {
     await this.存储状态.刷新(
       this.控制栏按钮?.存储按钮,
       () => this.当前媒体流 !== null,
-      () => this.设置录制按钮状态(false),
+      () => this.刷新录制按钮(),
     )
   }
 

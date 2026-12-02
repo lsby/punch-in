@@ -165,7 +165,7 @@ export class 视频时间轴组件 extends 组件基类<发出事件类型, 监�
           if (this.预览视频.src !== 目标片段.url) {
             this.预览视频.src = 目标片段.url
           }
-          this.预览视频.currentTime = 时间 - 目标片段.start
+          this.预览视频.currentTime = 时间 - 目标片段.start + 目标片段.源起点
         }
       } else {
         if (this.预览画布 !== null) {

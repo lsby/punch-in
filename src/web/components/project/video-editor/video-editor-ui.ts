@@ -2,10 +2,12 @@ import { 创建元素 } from '../../../global/tools/create-element'
 import { 创建图标 } from '../../general/base/icon'
 import { 设置仅点击按钮 } from './video-editor-feedback'
 import { 显示使用须知弹窗 } from './video-notice-dialog'
+import type { 录制模式 } from './video-storage'
 
 export type 控制栏按钮集合 = {
   控制栏: HTMLElement
   录制按钮: HTMLButtonElement
+  插入录制按钮: HTMLButtonElement
   选择屏幕按钮: HTMLButtonElement
   撤销按钮: HTMLButtonElement
   重做按钮: HTMLButtonElement
@@ -65,6 +67,13 @@ export function 创建控制栏(判断是否正在录制: () => boolean): 控制
     录制按钮.style.transform = 'translateY(0)'
     录制按钮.style.boxShadow = 正在录制 ? 'none' : '0 2px 4px rgba(0,0,0,0.2)'
   }
+
+  let 插入录制按钮 = 创建工具按钮('在此处插入')
+  插入录制按钮.className = 'insert-record-button'
+  插入录制按钮.title = '在播放头位置插入新录制，后面的内容整体后移'
+  插入录制按钮.disabled = true
+  插入录制按钮.style.opacity = '0.5'
+  插入录制按钮.style.cursor = 'not-allowed'
 
   let 选择屏幕按钮 = 创建工具按钮('选择录制屏幕')
   选择屏幕按钮.className = 'screen-button'
@@ -129,6 +138,7 @@ export function 创建控制栏(判断是否正在录制: () => boolean): 控制
 
   for (let 按钮 of [
     录制按钮,
+    插入录制按钮,
     撤销按钮,
     重做按钮,
     选择屏幕按钮,
@@ -143,6 +153,7 @@ export function 创建控制栏(判断是否正在录制: () => boolean): 控制
   顶部控制栏.append(
     响应式样式,
     录制按钮,
+    插入录制按钮,
     撤销按钮,
     重做按钮,
     选择屏幕按钮,
@@ -156,6 +167,7 @@ export function 创建控制栏(判断是否正在录制: () => boolean): 控制
   return {
     控制栏: 顶部控制栏,
     录制按钮,
+    插入录制按钮,
     选择屏幕按钮,
     撤销按钮,
     重做按钮,
@@ -302,12 +314,54 @@ export function 重置选择屏幕按钮(按钮: HTMLButtonElement | undefined):
   按钮.style.color = '#adbac7'
 }
 
-export function 设置录制按钮状态(按钮: HTMLButtonElement | undefined, 正在录制: boolean, 是否继续: boolean): void {
-  if (按钮 === undefined) return
-  按钮.disabled = false
-  按钮.textContent = 正在录制 ? '暂停录制' : 是否继续 ? '继续录制' : '开始录制'
-  按钮.style.backgroundColor = 正在录制 ? '#4b5563' : '#dc2626'
-  按钮.style.borderColor = 正在录制 ? '#6b7280' : '#ef4444'
-  按钮.style.animation = 正在录制 ? 'pulse 1.5s infinite' : 'none'
-  按钮.style.boxShadow = 正在录制 ? 'none' : '0 2px 4px rgba(0,0,0,0.2)'
+export type 录制按钮状态 = { 类型: '录制中'; 模式: 录制模式 } | { 类型: '空闲'; 时长: number; 播放头: number }
+
+let 末尾容差秒数 = 0.05
+
+export function 设置录制按钮状态(按钮集: 控制栏按钮集合 | null, 状态: 录制按钮状态): void {
+  if (按钮集 === null) return
+  let { 录制按钮, 插入录制按钮 } = 按钮集
+  let 文本: string
+  let 提示: string
+  let 允许插入: boolean
+  switch (状态.类型) {
+    case '录制中':
+      switch (状态.模式) {
+        case '续录':
+          文本 = '暂停录制'
+          break
+        case '插入':
+          文本 = '结束插入'
+          break
+      }
+      提示 = 文本
+      允许插入 = false
+      break
+    case '空闲':
+      if (状态.时长 <= 0) {
+        文本 = '开始录制'
+        提示 = '开始录制新的视频'
+        允许插入 = false
+      } else if (状态.播放头 >= 状态.时长 - 末尾容差秒数) {
+        文本 = '继续录制'
+        提示 = '从视频末尾继续录制'
+        允许插入 = false
+      } else {
+        文本 = '从此处重录'
+        提示 = '截断播放头之后的内容并从这里重新录制'
+        允许插入 = true
+      }
+      break
+  }
+  let 正在录制 = 状态.类型 === '录制中'
+  录制按钮.disabled = false
+  录制按钮.textContent = 文本
+  录制按钮.title = 提示
+  录制按钮.style.backgroundColor = 正在录制 ? '#4b5563' : '#dc2626'
+  录制按钮.style.borderColor = 正在录制 ? '#6b7280' : '#ef4444'
+  录制按钮.style.animation = 正在录制 ? 'pulse 1.5s infinite' : 'none'
+  录制按钮.style.boxShadow = 正在录制 ? 'none' : '0 2px 4px rgba(0,0,0,0.2)'
+  插入录制按钮.disabled = 允许插入 === false
+  插入录制按钮.style.opacity = 允许插入 ? '1' : '0.5'
+  插入录制按钮.style.cursor = 允许插入 ? 'pointer' : 'not-allowed'
 }

@@ -1,8 +1,14 @@
-import { z } from 'zod'
 import { 会话清单Schema, 录制会话清单 } from '../../../../model/video-editing/video-session'
 
 function 是目录句柄(句柄: FileSystemHandle): 句柄 is FileSystemDirectoryHandle {
   return 句柄.kind === 'directory'
+}
+
+export class 录制清单不兼容错误 extends Error {
+  public constructor(会话ID: string, 原因: string) {
+    super(`本地录制会话 ${会话ID} 的清单与当前版本不兼容：${原因}`)
+    this.name = '录制清单不兼容错误'
+  }
 }
 
 export async function 写入清单文件(目录: FileSystemDirectoryHandle, 文件名: string, 内容: string): Promise<void> {
@@ -24,9 +30,14 @@ export async function 读取录制清单(根目录: FileSystemDirectoryHandle): 
     if (是目录句柄(句柄) === false) continue
     let 文件 = await (await 句柄.getFileHandle('manifest.json')).getFile()
     let 原文 = await 文件.text()
-    let 数据 = z.object({ 版本: z.number() }).passthrough().parse(JSON.parse(原文))
-    if (数据.版本 !== 4) throw new Error('本地录制格式已更新，请手动清理此站点的数据（包括旧录制）后重试。')
-    let 清单 = 会话清单Schema.parse(数据)
+    let 解析结果: ReturnType<typeof 会话清单Schema.safeParse>
+    try {
+      解析结果 = 会话清单Schema.safeParse(JSON.parse(原文))
+    } catch (错误) {
+      throw new 录制清单不兼容错误(名称, String(错误))
+    }
+    if (解析结果.success === false) throw new 录制清单不兼容错误(名称, 解析结果.error.message)
+    let 清单 = 解析结果.data
     if (清单.会话ID !== 名称) throw new Error(`录制会话目录与清单ID不一致：${名称}`)
     结果.push(清单)
   }
