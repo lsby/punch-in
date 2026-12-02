@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { 自动剪辑配置, 自动剪辑配置Schema, 计算匹配片段 } from './auto-cut'
-import { 切分区域, 创建区域, 视频区域, 设置区域状态 } from './video-regions'
+import { 依次应用区域操作, 创建区域, 区域操作, 视频区域 } from './video-regions'
 
 let 手动剪辑操作Schema = z
   .discriminatedUnion('类型', [
@@ -89,21 +89,25 @@ export class 视频编辑滤镜 {
   }
 
   public 计算区域(时长: number, 原始波形: number[]): 视频区域[] {
-    let 区域 = 创建区域(时长)
     z.array(z.number().finite().nonnegative()).parse(原始波形)
+    let 操作列表: 区域操作[] = []
     if (this.状态.自动剪辑配置 !== null) {
-      区域 = 设置区域状态(区域, 计算匹配片段(时长, 原始波形, 100, this.状态.自动剪辑配置), false)
+      操作列表.push({
+        类型: '设置状态',
+        范围列表: 计算匹配片段(时长, 原始波形, 100, this.状态.自动剪辑配置),
+        保留: false,
+      })
     }
     for (let 操作 of this.状态.手动操作) {
       switch (操作.类型) {
         case '分割':
-          区域 = 切分区域(区域, 操作.时间)
+          操作列表.push({ 类型: '切分', 时间: 操作.时间 })
           break
         case '显隐':
-          区域 = 设置区域状态(区域, [{ start: 操作.start, end: 操作.end }], 操作.保留)
+          操作列表.push({ 类型: '设置状态', 范围列表: [{ start: 操作.start, end: 操作.end }], 保留: 操作.保留 })
           break
       }
     }
-    return 区域
+    return 依次应用区域操作(创建区域(时长), 操作列表)
   }
 }
