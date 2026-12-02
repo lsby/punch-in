@@ -3,6 +3,7 @@ import { 组件基类 } from '../../../base/base'
 import { 创建元素 } from '../../../global/tools/create-element'
 import { 视频片段 } from './video-preview'
 import { 绘制刻度尺, 绘制波形 } from './video-timeline-canvas'
+import { 插入尾部占位 } from './video-timeline-insert-tail'
 import { 构建时间轴UI } from './video-timeline-ui'
 import { 定位预览窗, 格式化时间 } from './video-timeline-utils'
 import { 计算显示峰值, 计算显示最大峰值 } from './video-timeline-waveform'
@@ -35,6 +36,7 @@ export class 视频时间轴组件 extends 组件基类<发出事件类型, 监�
   private 当前时间: number = 0
   private 剪辑区域: { start: number; end: number; 保留: boolean }[] = []
   private 录制起点: number | null = null
+  private 插入尾部 = new 插入尾部占位()
   private 鼠标位置: { x: number; y: number } | null = null
   private 指针操作: {
     id: number
@@ -165,7 +167,7 @@ export class 视频时间轴组件 extends 组件基类<发出事件类型, 监�
           if (this.预览视频.src !== 目标片段.url) {
             this.预览视频.src = 目标片段.url
           }
-          this.预览视频.currentTime = 时间 - 目标片段.start
+          this.预览视频.currentTime = 时间 - 目标片段.start + 目标片段.源起点
         }
       } else {
         if (this.预览画布 !== null) {
@@ -375,8 +377,10 @@ export class 视频时间轴组件 extends 组件基类<发出事件类型, 监�
     this.更新播放头()
   }
 
-  public 设置录制起点(起点: number | null): void {
+  /** 插入录制时传入插入点之后的内容时长, 时间轴在新录制末尾显示占位块. */
+  public 设置录制起点(起点: number | null, 插入尾部时长: number | null = null): void {
     this.录制起点 = 起点
+    this.插入尾部.设置时长(起点 === null ? null : 插入尾部时长)
     this.全局最大峰值 = 计算显示最大峰值(this.峰值数据, this.音量调整, 起点)
     this.触发重绘()
     this.渲染剪辑区域()
@@ -413,6 +417,8 @@ export class 视频时间轴组件 extends 组件基类<发出事件类型, 监�
       }
       this.交互层.append(div)
     }
+    this.交互层.append(this.插入尾部.获得元素())
+    this.插入尾部.定位(this.真实时长 * this.当前缩放)
   }
 
   private 执行缩放(值: number, 锚点时间?: number, 锚点偏移?: number): void {
@@ -503,6 +509,7 @@ export class 视频时间轴组件 extends 组件基类<发出事件类型, 监�
     this.峰值数据 = 数据
     this.已处理实时峰值数 = 数据.length
     this.真实时长 = 数据.length / 样本率
+    this.插入尾部.定位(this.真实时长 * this.当前缩放)
     let 额外宽度 = this.轨道容器?.clientWidth ?? 0
     let 总宽度 = Math.max(0, this.真实时长) * this.当前缩放 + 额外宽度
     if (this.内容层 !== null) this.内容层.style.width = `${总宽度}px`

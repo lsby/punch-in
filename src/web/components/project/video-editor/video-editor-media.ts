@@ -5,6 +5,7 @@ export type 视频片段 = {
   url: string
   start: number
   duration: number
+  源起点: number
   字节数: number
 }
 

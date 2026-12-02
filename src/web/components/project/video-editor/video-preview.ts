@@ -10,8 +10,13 @@ type 发出事件类型 = { 播放状态变化: boolean; 进度变化: number }
 type 监听事件类型 = {}
 
 function 计算局部跳转时间(播放器: HTMLVideoElement, 片段: 视频片段, 全局时间: number): number {
-  let 时长 = Number.isFinite(播放器.duration) ? Math.min(片段.duration, 播放器.duration) : 片段.duration
-  return Math.max(0, Math.min(时长, 全局时间 - 片段.start))
+  let 片段终点 = 片段.源起点 + 片段.duration
+  let 终点 = Number.isFinite(播放器.duration) ? Math.min(片段终点, 播放器.duration) : 片段终点
+  return Math.max(片段.源起点, Math.min(终点, 全局时间 - 片段.start + 片段.源起点))
+}
+
+function 局部转全局时间(片段: 视频片段, 局部时间: number): number {
+  return 片段.start + 局部时间 - 片段.源起点
 }
 
 export class 视频预览组件 extends 组件基类<发出事件类型, 监听事件类型> {
@@ -120,10 +125,10 @@ export class 视频预览组件 extends 组件基类<发出事件类型, 监听�
         let 当前片段 = this.播放列表[this.当前播放索引]
         let 下一个片段 = this.播放列表[this.当前播放索引 + 1]
         if (当前片段 !== undefined && 下一个片段 !== undefined) {
-          let 全局时间 = 当前片段.start + video.currentTime
+          let 全局时间 = 局部转全局时间(当前片段, video.currentTime)
           this.当前播放索引++
           video.src = 下一个片段.url
-          video.currentTime = Math.max(0, 全局时间 - 下一个片段.start)
+          video.currentTime = 计算局部跳转时间(video, 下一个片段, 全局时间)
           void video.play().catch(() => {})
           this.开始进度循环()
           return
@@ -164,7 +169,7 @@ export class 视频预览组件 extends 组件基类<发出事件类型, 监听�
       if (video.paused && video.srcObject === null) {
         let 当前片段 = this.播放列表[this.当前播放索引]
         if (当前片段 !== undefined) {
-          this.当前全局时间 = 当前片段.start + video.currentTime
+          this.当前全局时间 = 局部转全局时间(当前片段, video.currentTime)
           this.派发事件('进度变化', this.当前全局时间)
         }
       }
@@ -260,19 +265,25 @@ export class 视频预览组件 extends 组件基类<发出事件类型, 监听�
         }
 
         let 局部时间 = video.currentTime
-        let 全局时间 = 当前片段.start + 局部时间
+        let 全局时间 = 局部转全局时间(当前片段, 局部时间)
+        let 片段终点 = 当前片段.源起点 + 当前片段.duration
 
-        if (局部时间 >= 当前片段.duration && this.当前播放索引 < this.播放列表.length - 1) {
+        if (局部时间 >= 片段终点 && this.当前播放索引 < this.播放列表.length - 1) {
           let 下一个片段 = this.播放列表[this.当前播放索引 + 1]
           if (下一个片段 !== undefined) {
             this.当前播放索引++
-            video.src = 下一个片段.url
-            video.currentTime = 全局时间 - 下一个片段.start
-            void video.play().catch(() => {})
+            // 切开的同一录制文件只需跳转, 不重新加载
+            if (video.src !== 下一个片段.url) {
+              video.src = 下一个片段.url
+              video.currentTime = Math.max(下一个片段.源起点, 全局时间 - 下一个片段.start + 下一个片段.源起点)
+              void video.play().catch(() => {})
+            } else {
+              video.currentTime = 计算局部跳转时间(video, 下一个片段, 全局时间)
+            }
             this.进度循环ID = requestAnimationFrame(循环)
             return
           }
-        } else if (局部时间 >= 当前片段.duration && this.当前播放索引 === this.播放列表.length - 1) {
+        } else if (局部时间 >= 片段终点 && this.当前播放索引 === this.播放列表.length - 1) {
           video.pause()
           this.更新状态标签(false)
           this.派发事件('播放状态变化', false)
@@ -314,7 +325,7 @@ export class 视频预览组件 extends 组件基类<发出事件类型, 监听�
     let 片段 = this.播放列表[this.当前播放索引]
     if (片段 === undefined) return
     this.音频.同步(
-      片段.start + video.currentTime,
+      局部转全局时间(片段, video.currentTime),
       播放中 ?? (video.paused === false && video.seeking === false),
       video.playbackRate,
     )
@@ -504,11 +515,11 @@ export class 视频预览组件 extends 组件基类<发出事件类型, 监听�
           this.音频.同步(全局时间, false, this.播放器.playbackRate)
           let 原本在播放 = !this.播放器.paused
 
-          if (this.当前播放索引 !== 目标索引 || this.播放器.src !== 目标片段.url) {
+          if (this.播放器.src !== 目标片段.url) {
             this.播放器.src = 目标片段.url
-            this.当前播放索引 = 目标索引
             this.播放器.muted = false
           }
+          this.当前播放索引 = 目标索引
 
           let 局部时间 = 计算局部跳转时间(this.播放器, 目标片段, 全局时间)
           if (this.播放器.readyState >= 1) this.播放器.currentTime = 局部时间

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { 归一化统计, 计算归一化增益 } from '../../src/model/video-editing/audio-normalization'
 import { 自动剪辑配置 } from '../../src/model/video-editing/auto-cut'
 import { 创建空滤镜状态, 视频编辑滤镜 } from '../../src/model/video-editing/video-filters'
+import { 插入时间轴片段, 插入波形, 时间轴片段 } from '../../src/model/video-editing/video-insert'
 import { 会话清单Schema, 创建空录制会话 } from '../../src/model/video-editing/video-session'
 
 // 逻辑层性能测试: 用宽松的绝对上限拦截明显失控, 用规模翻倍的耗时比例拦截复杂度退化.
@@ -39,6 +40,10 @@ function 生成讲解波形(秒数: number): number[] {
     说话 = 说话 === false
   }
   return 结果
+}
+
+function 单片段(秒数: number): 时间轴片段[] {
+  return [{ start: 0, duration: 秒数, 源起点: 0 }]
 }
 
 function 测量中位耗时(执行: () => void, 次数: number = 5): number {
@@ -78,7 +83,7 @@ function 断言近似线性(结果: 规模结果[]): void {
 function 计算自动剪辑区域(秒数: number, 波形: number[]): ReturnType<视频编辑滤镜['计算区域']> {
   let 滤镜 = new 视频编辑滤镜(创建空滤镜状态())
   滤镜.开启自动剪辑(自动剪辑规则)
-  return 滤镜.计算区域(秒数, 波形)
+  return 滤镜.计算区域(单片段(秒数), 波形)
 }
 
 function 创建清单(秒数: number, 片段数: number): unknown {
@@ -90,12 +95,13 @@ function 创建清单(秒数: number, 片段数: number): unknown {
     文件名: `片段${索引}.mp4`,
     start: 索引 * 片段时长,
     duration: 片段时长,
+    源起点: 0,
     字节数: 1_000_000,
   }))
   let 滤镜 = new 视频编辑滤镜(创建空滤镜状态())
   滤镜.开启自动剪辑(自动剪辑规则)
   滤镜.开启归一化()
-  let 区域列表 = 滤镜.计算区域(秒数, 波形)
+  let 区域列表 = 滤镜.计算区域(片段列表, 波形)
   let 音量调整 = 区域列表.filter((区域) => 区域.保留).map((区域) => ({ start: 区域.start, end: 区域.end, 增益: 1.5 }))
   // 经过 JSON 往返, 与读取本地清单的真实路径一致
   return JSON.parse(
@@ -141,7 +147,7 @@ describe('视频编辑逻辑层性能', () => {
         if (i % 2 === 0) 滤镜.手动分割(时间)
         else 滤镜.手动设置显隐({ start: 时间, end: 时间 + 1 }, false)
       }
-      return { 分钟: 操作数, 毫秒: 测量中位耗时(() => 滤镜.计算区域(秒数, 波形), 3) }
+      return { 分钟: 操作数, 毫秒: 测量中位耗时(() => 滤镜.计算区域(单片段(秒数), 波形), 3) }
     })
     console.log(`[性能] 手动操作区域计算: ${结果.map((项) => `${项.分钟}条 ${项.毫秒.toFixed(1)}ms`).join(' / ')}`)
     断言近似线性(结果)
@@ -164,6 +170,65 @@ describe('视频编辑逻辑层性能', () => {
       return { 分钟: 数量, 毫秒: 测量中位耗时(() => 计算归一化增益(统计)) }
     })
     console.log(`[性能] 归一化增益计算: ${结果.map((项) => `${项.分钟}段 ${项.毫秒.toFixed(1)}ms`).join(' / ')}`)
+    断言近似线性(结果)
+  })
+
+  it('多次插入后的片段切分耗时可控且片段首尾相接', () => {
+    let 结果 = [200, 400, 800].map((插入次数): 规模结果 => {
+      let 最终列表: 时间轴片段[] = []
+      let 毫秒 = 测量中位耗时(() => {
+        let 列表: 时间轴片段[] = [{ start: 0, duration: 3600, 源起点: 0 }]
+        for (let i = 0; i < 插入次数; i++) {
+          let 时长 = 列表.reduce((结束, 片段) => Math.max(结束, 片段.start + 片段.duration), 0)
+          let 插入点 = (时长 * ((i * 37) % 100)) / 100
+          列表 = 插入时间轴片段(列表, 插入点, { start: 插入点, duration: 5, 源起点: 0 })
+        }
+        最终列表 = 列表
+      }, 3)
+      let 上一结束 = 0
+      for (let 片段 of 最终列表) {
+        expect(Math.abs(片段.start - 上一结束)).toBeLessThan(0.000_001)
+        上一结束 = 片段.start + 片段.duration
+      }
+      expect(上一结束).toBeCloseTo(3600 + 插入次数 * 5, 6)
+      return { 分钟: 插入次数, 毫秒 }
+    })
+    console.log(`[性能] 多次插入片段切分: ${结果.map((项) => `${项.分钟}次 ${项.毫秒.toFixed(1)}ms`).join(' / ')}`)
+    断言近似线性(结果)
+  })
+
+  it('插入波形随录制时长近似线性增长', () => {
+    let 结果 = 按规模测量('插入波形', [30, 60, 120], (秒数) => {
+      let 波形 = 生成讲解波形(秒数)
+      let 新波形 = 生成讲解波形(30)
+      return (): void => {
+        插入波形(波形, 秒数 / 2, 新波形, 采样率)
+      }
+    })
+    断言近似线性(结果)
+  })
+
+  it('插入后重算区域的完整流程耗时可控', () => {
+    let 结果 = 按规模测量('插入后重算区域', [30, 60, 120], (秒数) => {
+      let 波形 = 生成讲解波形(秒数)
+      let 新波形 = 生成讲解波形(30)
+      let 状态 = 创建空滤镜状态()
+      let 准备滤镜 = new 视频编辑滤镜(状态)
+      准备滤镜.开启自动剪辑(自动剪辑规则)
+      for (let i = 1; i <= 100; i++) 准备滤镜.手动分割((秒数 * i) / 101)
+      let 初始状态 = 准备滤镜.获得状态()
+      let 原片段列表 = Array.from({ length: 40 }, (_, 索引) => ({
+        start: (索引 * 秒数) / 40,
+        duration: 秒数 / 40,
+        源起点: 0,
+      }))
+      return (): void => {
+        let 滤镜 = new 视频编辑滤镜(初始状态)
+        滤镜.适应插入(秒数 / 2, 30)
+        let 片段列表 = 插入时间轴片段(原片段列表, 秒数 / 2, { start: 秒数 / 2, duration: 30, 源起点: 0 })
+        滤镜.计算区域(片段列表, 插入波形(波形, 秒数 / 2, 新波形, 采样率))
+      }
+    })
     断言近似线性(结果)
   })
 })

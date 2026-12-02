@@ -24,8 +24,8 @@ export async function 分析归一化(
     let sink: AudioSampleSink | null | undefined
     try {
       for (let 范围 of 范围列表) {
-        let 起点 = 范围.start - 片段.start
-        let 终点 = 范围.end - 片段.start
+        let 起点 = 范围.start - 片段.start + 片段.源起点
+        let 终点 = 范围.end - 片段.start + 片段.源起点
         let 键 = JSON.stringify([片段.url, 片段.duration, 起点, 终点])
         let 统计 = 统计缓存.get(键)
         if (统计 !== undefined) {

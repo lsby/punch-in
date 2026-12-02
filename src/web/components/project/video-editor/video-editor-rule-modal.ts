@@ -4,7 +4,7 @@ import { 自动剪辑配置Schema, type 自动剪辑配置 } from './video-edito
 import { 确认滤镜操作 } from './video-filter-confirm'
 
 export async function 打开自动剪辑配置(
-  获得状态: () => { 配置: 自动剪辑配置 | null; 有手动操作: boolean },
+  获得状态: () => { 配置: 自动剪辑配置 | null },
   开启命令: (配置: 自动剪辑配置) => Promise<void>,
   取消命令: () => Promise<void>,
 ): Promise<void> {
@@ -98,7 +98,7 @@ export async function 打开自动剪辑配置(
     操作区.append(操作按钮)
     容器.append(状态说明, 错误提示, 操作区)
     let 已关闭 = false
-    显示模态框(
+    let 句柄 = 显示模态框(
       {
         标题: '自动剪辑',
         可关闭: true,
@@ -145,7 +145,10 @@ export async function 打开自动剪辑配置(
             '保留当前剪辑',
             '确认取消自动剪辑',
           )
-          if (确认 === true && 已关闭 === false && 获得状态().配置 !== null) await 取消命令()
+          if (确认 === true && 已关闭 === false && 获得状态().配置 !== null) {
+            await 取消命令()
+            await 句柄.关闭()
+          }
         } else {
           // 先恢复输入框的校验能力，再检查表单。
           for (let 输入 of [音量, 持续时间, 缓冲, 孤立间隔, 孤立时长]) 输入.disabled = false
@@ -166,15 +169,16 @@ export async function 打开自动剪辑配置(
             错误提示.style.display = 'block'
             return
           }
-          let 确认 =
-            状态.有手动操作 === false ||
-            (await 确认滤镜操作(
-              '覆盖现有手动剪辑？',
-              '开启后，现有的手动切分和显示、隐藏调整将被清除，并按选定规则重新剪辑。\n如果声音归一化已开启，将按新的片段重新计算音量。',
-              '保留手动剪辑',
-              '确认开启自动剪辑',
-            ))
-          if (确认 === true && 已关闭 === false && 获得状态().配置 === null) await 开启命令(解析结果.data)
+          let 确认 = await 确认滤镜操作(
+            '开启自动剪辑？',
+            '开启后将按选定规则重新剪辑，现有的手动切分和显示、隐藏调整（如有）将被清除。\n如果声音归一化已开启，将按新的片段重新计算音量。',
+            '暂不开启',
+            '确认开启自动剪辑',
+          )
+          if (确认 === true && 已关闭 === false && 获得状态().配置 === null) {
+            await 开启命令(解析结果.data)
+            await 句柄.关闭()
+          }
         }
       } catch (错误) {
         let 消息 = 错误 instanceof Error ? 错误.message : '自动剪辑操作失败，请重试'

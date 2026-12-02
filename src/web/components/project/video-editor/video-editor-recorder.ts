@@ -1,6 +1,6 @@
 import { 视频片段 } from './video-editor-media'
 import { 导出配置, 时间范围, 视频导出器 } from './video-exporter'
-import { 视频本地存储 } from './video-storage'
+import { 录制模式, 视频本地存储 } from './video-storage'
 
 export type 录制状态 = { 切片列表: 视频片段[]; 实时波形数据: number[] }
 export type 录制阶段 = '空闲' | '启动中' | '录制中' | '收尾中'
@@ -26,6 +26,9 @@ export class 视频录制器 {
   private 录制开始性能时间 = 0
   private 视频码率 = 默认视频码率
   private 是否锁定视频码率 = false
+  private 录制模式: 录制模式 = '续录'
+  private 录制前波形: number[] = []
+  private 插入尾部波形: number[] = []
 
   public 实时波形数据: number[] = []
   public 切片列表: 视频片段[] = []
@@ -78,7 +81,7 @@ export class 视频录制器 {
     return this.导出器.获得当前每秒字节数()
   }
 
-  public async 开始录制(媒体流: MediaStream, 回调: 录制回调集): Promise<void> {
+  public async 开始录制(媒体流: MediaStream, 回调: 录制回调集, 模式: 录制模式): Promise<void> {
     if (this.阶段 !== '空闲') throw new Error('录制器当前正忙')
     this.阶段 = '启动中'
     this.当前回调 = 回调
@@ -86,10 +89,20 @@ export class 视频录制器 {
     回调.提取波形样本()
 
     try {
-      await this.导出器.开始录制(媒体流, this.穿插起点时间, this.切片列表, this.视频码率)
+      await this.导出器.开始录制(媒体流, this.穿插起点时间, this.切片列表, this.视频码率, 模式)
       this.是否锁定视频码率 = true
       回调.提取波形样本()
       let 保留的波形长度 = Math.floor(this.穿插起点时间 * 100)
+      this.录制模式 = 模式
+      this.录制前波形 = [...this.实时波形数据]
+      switch (模式) {
+        case '续录':
+          this.插入尾部波形 = []
+          break
+        case '插入':
+          this.插入尾部波形 = this.实时波形数据.slice(保留的波形长度)
+          break
+      }
       if (this.实时波形数据.length > 保留的波形长度) this.实时波形数据 = this.实时波形数据.slice(0, 保留的波形长度)
       else while (this.实时波形数据.length < 保留的波形长度) this.实时波形数据.push(0)
       this.录制开始性能时间 = performance.now()
@@ -158,26 +171,34 @@ export class 视频录制器 {
   }
 
   private async 执行停止(回调: 录制回调集 | null): Promise<void> {
+    let 片段已保存 = false
     try {
       let 编码结果 = await this.导出器.停止录制()
       this.追加波形样本()
       let 录制结束时间 = this.穿插起点时间 + 编码结果.duration
       let 目标波形长度 = Math.floor(录制结束时间 * 100)
       this.校准波形长度(目标波形长度)
+      let 完整波形 = [...this.实时波形数据, ...this.插入尾部波形]
       this.切片列表 = await this.本地存储.完成片段(
         编码结果.id,
         编码结果.文件名,
         this.穿插起点时间,
         编码结果.duration,
-        this.实时波形数据,
+        完整波形,
       )
+      片段已保存 = true
+      this.实时波形数据 = 完整波形
       if (回调 !== null) await 回调.录制完成(this.切片列表, this.实时波形数据, 录制结束时间)
       if (编码结果.警告 !== null) 回调?.录制错误(new Error(`编码提前结束，已保留可恢复内容：${编码结果.警告.message}`))
     } catch (错误) {
+      // 插入录制未保存时恢复原波形, 避免丢失插入点之后的波形
+      if (片段已保存 === false && this.录制模式 === '插入') this.实时波形数据 = this.录制前波形
       let 规范错误 = 错误 instanceof Error ? 错误 : new Error(String(错误))
       回调?.录制错误(规范错误)
       throw 规范错误
     } finally {
+      this.插入尾部波形 = []
+      this.录制前波形 = []
       this.阶段 = '空闲'
       this.当前回调 = null
     }

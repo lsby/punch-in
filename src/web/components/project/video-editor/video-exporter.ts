@@ -23,7 +23,7 @@ import { 视频片段 } from './video-editor-media'
 import { 减去片段 } from './video-editor-utils'
 import { 写入归一化音频范围, 写入音频包范围 } from './video-exporter-audio'
 import { 对齐并合并保留范围 } from './video-exporter-range'
-import { 视频本地存储 } from './video-storage'
+import { 录制模式, 视频本地存储 } from './video-storage'
 
 export type 导出进度 = { 进度: number; 阶段: string }
 export type 导出配置 = { 文件名: string; 进度回调?: (进度: 导出进度) => void; 音量调整?: 音量调整[] }
@@ -64,6 +64,7 @@ export class 视频导出器 {
     时间轴起点: number,
     现有片段列表: 视频片段[],
     视频码率: number,
+    模式: 录制模式,
   ): Promise<void> {
     if (this.当前录制 !== null) throw new Error('上一段录制尚未完成收尾')
     let 视频轨道 = stream.getVideoTracks()[0]
@@ -111,7 +112,7 @@ export class 视频导出器 {
       throw new Error('当前浏览器不支持将混合音频编码为 AAC')
     }
 
-    let 文件信息 = await this.本地存储.开始片段(时间轴起点)
+    let 文件信息 = await this.本地存储.开始片段(时间轴起点, 模式)
     let 输出 = new Output({
       format: new Mp4OutputFormat({ fastStart: 'fragmented', minimumFragmentDuration: 1 }),
       target: new StreamTarget(文件信息.可写流, { chunked: true, chunkSize: 1024 * 1024 }),
@@ -326,7 +327,12 @@ export class 视频导出器 {
                 ? 写入归一化音频范围(
                     音频轨道 === null ? null : new AudioSampleSink(音频轨道),
                     归一化音频源,
-                    { start: 可封装范围.start, end: 可封装范围.end, 输出起点: 本次输出时间, 时间轴起点: 片段.start },
+                    {
+                      start: 可封装范围.start,
+                      end: 可封装范围.end,
+                      输出起点: 本次输出时间,
+                      时间轴起点: 片段.start - 片段.源起点,
+                    },
                     轨道信息.音频配置,
                     调整列表,
                   )
