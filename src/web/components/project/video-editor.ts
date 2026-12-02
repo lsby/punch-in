@@ -107,7 +107,7 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
     this.重新计算排除片段()
 
     this.时间轴组件?.同步进度(状态.当前时间)
-    this.刷新录制按钮(状态.当前时间)
+    this.刷新录制按钮()
   }
 
   private async 执行历史切换(来源: 历史状态[], 目标: 历史状态[]): Promise<void> {
@@ -155,7 +155,7 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
     this.获得宿主样式().width = '100%'
     this.获得宿主样式().height = '100vh'
 
-    let 按钮集 = 创建控制栏(() => this.录制器.是否正在录制())
+    let 按钮集 = 创建控制栏()
     this.控制栏按钮 = 按钮集
     this.预览组件 = new 视频预览组件()
     this.时间轴组件 = new 视频时间轴组件()
@@ -320,12 +320,10 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
     this.预览组件.监听发出事件('进度变化', async (e): Promise<void> => {
       if (this.滤镜计算.正在运行() || this.录制器.获得阶段() !== '空闲') return
       this.时间轴组件?.同步进度(e.detail)
-      this.刷新录制按钮(e.detail)
     })
 
     this.时间轴组件.监听发出事件('进度跳转', async (e): Promise<void> => {
       this.预览组件?.跳转(e.detail)
-      if (this.是否忙碌() === false) this.刷新录制按钮(e.detail)
     })
     window.addEventListener('keydown', this.历史快捷键监听器)
   }
@@ -347,12 +345,13 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
 
   private async 点击录制(按钮集: 控制栏按钮集合, 模式: 录制模式): Promise<void> {
     if (this.录制器.是否正在录制()) {
-      按钮集.录制按钮.disabled = true
-      按钮集.录制按钮.textContent = this.当前录制模式 === '插入' ? '正在结束' : '正在暂停'
+      let 当前模式 = this.当前录制模式
+      if (当前模式 !== 模式) return
+      设置录制按钮状态(按钮集, { 类型: '停止中', 模式: 当前模式 })
       try {
         await this.录制器.停止()
       } catch (错误) {
-        alert(`暂停录制失败: ${String(错误)}`)
+        alert(`停止录制失败: ${String(错误)}`)
       } finally {
         this.刷新录制按钮()
         await this.刷新存储状态()
@@ -374,9 +373,7 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
   }
 
   private async 开始当前录制(按钮集: 控制栏按钮集合, 模式: 录制模式): Promise<void> {
-    按钮集.录制按钮.disabled = true
-    按钮集.插入录制按钮.disabled = true
-    按钮集.录制按钮.textContent = '正在启动'
+    设置录制按钮状态(按钮集, { 类型: '启动中', 模式 })
     try {
       let 播放头时间 = this.时间轴组件?.获取当前时间() ?? 0
       let 录制起点: number
@@ -507,10 +504,9 @@ export class 视频剪辑页面组件 extends 组件基类<发出事件类型, �
     await this.刷新存储状态()
   }
 
-  private 刷新录制按钮(播放头: number = this.时间轴组件?.获取当前时间() ?? 0): void {
+  private 刷新录制按钮(): void {
     let 模式 = this.录制器.是否正在录制() ? this.当前录制模式 : null
-    let 时长 = 计算时间轴时长(this.录制器.切片列表)
-    设置录制按钮状态(this.控制栏按钮, 模式 === null ? { 类型: '空闲', 时长, 播放头 } : { 类型: '录制中', 模式 })
+    设置录制按钮状态(this.控制栏按钮, 模式 === null ? { 类型: '空闲' } : { 类型: '录制中', 模式 })
   }
 
   private async 刷新存储状态(): Promise<void> {

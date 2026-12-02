@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { 自动剪辑配置, 自动剪辑配置Schema, 计算匹配片段 } from './auto-cut'
+import { 时间轴片段, 计算时间轴时长 } from './video-insert'
 import { 依次应用区域操作, 创建区域, 区域操作, 视频区域 } from './video-regions'
 
 let 手动剪辑操作Schema = z
@@ -106,9 +107,13 @@ export class 视频编辑滤镜 {
     })
   }
 
-  public 计算区域(时长: number, 原始波形: number[]): 视频区域[] {
+  /** 每段录制的起点都是分割线, 之后依次应用自动剪辑和手动操作. */
+  public 计算区域(片段列表: 时间轴片段[], 原始波形: number[]): 视频区域[] {
     z.array(z.number().finite().nonnegative()).parse(原始波形)
-    let 操作列表: 区域操作[] = []
+    let 时长 = 计算时间轴时长(片段列表)
+    let 操作列表: 区域操作[] = 片段列表
+      .filter((片段) => 片段.start > 0)
+      .map((片段): 区域操作 => ({ 类型: '切分', 时间: 片段.start }))
     if (this.状态.自动剪辑配置 !== null) {
       操作列表.push({
         类型: '设置状态',

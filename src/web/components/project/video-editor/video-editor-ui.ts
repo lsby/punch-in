@@ -18,7 +18,7 @@ export type 控制栏按钮集合 = {
   存储按钮: HTMLButtonElement
 }
 
-export function 创建控制栏(判断是否正在录制: () => boolean): 控制栏按钮集合 {
+export function 创建控制栏(): 控制栏按钮集合 {
   let 顶部控制栏 = 创建元素('div', {
     className: 'video-editor-toolbar',
     style: {
@@ -33,47 +33,8 @@ export function 创建控制栏(判断是否正在录制: () => boolean): 控制
     },
   })
 
-  let 录制按钮 = 创建元素('button', {
-    className: 'record-button',
-    textContent: '开始录制',
-    style: {
-      padding: '8px 24px',
-      backgroundColor: '#dc2626',
-      color: '#fff',
-      border: '1px solid #ef4444',
-      borderRadius: '8px',
-      fontWeight: 'bold',
-      cursor: 'pointer',
-      fontSize: '14px',
-      transition: 'all 0.2s cubic-bezier(0.4, 0, 0.2, 1)',
-      outline: 'none',
-      display: 'flex',
-      alignItems: 'center',
-      gap: '8px',
-      boxShadow: '0 2px 4px rgba(0,0,0,0.2)',
-      whiteSpace: 'nowrap',
-      flexShrink: '0',
-    },
-  })
-  录制按钮.onmouseenter = (): void => {
-    let 正在录制 = 判断是否正在录制()
-    录制按钮.style.backgroundColor = 正在录制 ? '#6b7280' : '#ef4444'
-    录制按钮.style.transform = 'translateY(-1px)'
-    录制按钮.style.boxShadow = 正在录制 ? 'none' : '0 4px 12px rgba(239, 68, 68, 0.3)'
-  }
-  录制按钮.onmouseleave = (): void => {
-    let 正在录制 = 判断是否正在录制()
-    录制按钮.style.backgroundColor = 正在录制 ? '#4b5563' : '#dc2626'
-    录制按钮.style.transform = 'translateY(0)'
-    录制按钮.style.boxShadow = 正在录制 ? 'none' : '0 2px 4px rgba(0,0,0,0.2)'
-  }
-
-  let 插入录制按钮 = 创建工具按钮('在此处插入')
-  插入录制按钮.className = 'insert-record-button'
-  插入录制按钮.title = '在播放头位置插入新录制，后面的内容整体后移'
-  插入录制按钮.disabled = true
-  插入录制按钮.style.opacity = '0.5'
-  插入录制按钮.style.cursor = 'not-allowed'
+  let 录制按钮 = 创建录制按钮('覆盖补录', 'record-button', '从播放头开始录制，替换播放头之后的全部内容')
+  let 插入录制按钮 = 创建录制按钮('插入补录', 'insert-record-button', '在播放头位置插入新录制，后面的内容整体后移')
 
   let 选择屏幕按钮 = 创建工具按钮('选择录制屏幕')
   选择屏幕按钮.className = 'screen-button'
@@ -127,7 +88,7 @@ export function 创建控制栏(判断是否正在录制: () => boolean): 控制
         .video-editor-toolbar { display: grid !important; grid-template-columns: repeat(6, minmax(0, 1fr)); }
         .video-editor-toolbar button { width: 100%; padding: 7px 6px !important; }
         .video-editor-toolbar .screen-button { margin-left: 0 !important; }
-        .video-editor-toolbar .record-button, .video-editor-toolbar .screen-button { grid-column: span 2; }
+        .video-editor-toolbar .record-button, .video-editor-toolbar .insert-record-button, .video-editor-toolbar .screen-button { grid-column: span 2; }
         .video-editor-toolbar .storage-button { grid-column: span 3; min-width: 0; max-width: none; }
       }
       @media (max-width: 520px) {
@@ -314,54 +275,85 @@ export function 重置选择屏幕按钮(按钮: HTMLButtonElement | undefined):
   按钮.style.color = '#adbac7'
 }
 
-export type 录制按钮状态 = { 类型: '录制中'; 模式: 录制模式 } | { 类型: '空闲'; 时长: number; 播放头: number }
+export type 录制按钮状态 =
+  | { 类型: '空闲' }
+  | { 类型: '启动中'; 模式: 录制模式 }
+  | { 类型: '录制中'; 模式: 录制模式 }
+  | { 类型: '停止中'; 模式: 录制模式 }
 
-let 末尾容差秒数 = 0.05
-
+/** 点击哪个录制按钮, 哪个按钮就变成停止按钮, 另一个在录制期间禁用. */
 export function 设置录制按钮状态(按钮集: 控制栏按钮集合 | null, 状态: 录制按钮状态): void {
   if (按钮集 === null) return
-  let { 录制按钮, 插入录制按钮 } = 按钮集
-  let 文本: string
-  let 提示: string
-  let 允许插入: boolean
-  switch (状态.类型) {
-    case '录制中':
-      switch (状态.模式) {
-        case '续录':
-          文本 = '暂停录制'
-          break
-        case '插入':
-          文本 = '结束插入'
-          break
-      }
-      提示 = 文本
-      允许插入 = false
-      break
-    case '空闲':
-      if (状态.时长 <= 0) {
-        文本 = '开始录制'
-        提示 = '开始录制新的视频'
-        允许插入 = false
-      } else if (状态.播放头 >= 状态.时长 - 末尾容差秒数) {
-        文本 = '继续录制'
-        提示 = '从视频末尾继续录制'
-        允许插入 = false
-      } else {
-        文本 = '从此处重录'
-        提示 = '截断播放头之后的内容并从这里重新录制'
-        允许插入 = true
-      }
-      break
+  let 按钮表: [录制模式, HTMLButtonElement, string][] = [
+    ['续录', 按钮集.录制按钮, '覆盖补录'],
+    ['插入', 按钮集.插入录制按钮, '插入补录'],
+  ]
+  for (let [模式, 按钮, 名称] of 按钮表) {
+    let 当前按钮生效: boolean
+    switch (状态.类型) {
+      case '空闲':
+        当前按钮生效 = false
+        按钮.disabled = false
+        按钮.textContent = 名称
+        break
+      case '录制中':
+        当前按钮生效 = 状态.模式 === 模式
+        按钮.disabled = 当前按钮生效 === false
+        按钮.textContent = 当前按钮生效 ? '停止录制' : 名称
+        break
+      case '启动中':
+        当前按钮生效 = 状态.模式 === 模式
+        按钮.disabled = true
+        按钮.textContent = 当前按钮生效 ? '正在启动' : 名称
+        break
+      case '停止中':
+        当前按钮生效 = 状态.模式 === 模式
+        按钮.disabled = true
+        按钮.textContent = 当前按钮生效 ? '正在停止' : 名称
+        break
+    }
+    按钮.setAttribute('aria-pressed', 当前按钮生效 ? 'true' : 'false')
+    按钮.style.opacity = 按钮.disabled && 当前按钮生效 === false ? '0.5' : '1'
+    按钮.style.cursor = 按钮.disabled ? 'not-allowed' : 'pointer'
+    应用录制按钮颜色(按钮, false)
   }
-  let 正在录制 = 状态.类型 === '录制中'
-  录制按钮.disabled = false
-  录制按钮.textContent = 文本
-  录制按钮.title = 提示
-  录制按钮.style.backgroundColor = 正在录制 ? '#4b5563' : '#dc2626'
-  录制按钮.style.borderColor = 正在录制 ? '#6b7280' : '#ef4444'
-  录制按钮.style.animation = 正在录制 ? 'pulse 1.5s infinite' : 'none'
-  录制按钮.style.boxShadow = 正在录制 ? 'none' : '0 2px 4px rgba(0,0,0,0.2)'
-  插入录制按钮.disabled = 允许插入 === false
-  插入录制按钮.style.opacity = 允许插入 ? '1' : '0.5'
-  插入录制按钮.style.cursor = 允许插入 ? 'pointer' : 'not-allowed'
+}
+
+function 应用录制按钮颜色(按钮: HTMLButtonElement, 悬停: boolean): void {
+  let 生效 = 按钮.getAttribute('aria-pressed') === 'true'
+  let 可悬停 = 悬停 && 按钮.disabled === false
+  按钮.style.backgroundColor = 生效 ? (可悬停 ? '#6b7280' : '#4b5563') : 可悬停 ? '#ef4444' : '#dc2626'
+  按钮.style.borderColor = 生效 ? '#6b7280' : '#ef4444'
+  按钮.style.animation = 生效 ? 'pulse 1.5s infinite' : 'none'
+  按钮.style.transform = 可悬停 ? 'translateY(-1px)' : 'translateY(0)'
+  按钮.style.boxShadow = 生效 ? 'none' : 可悬停 ? '0 4px 12px rgba(239, 68, 68, 0.3)' : '0 2px 4px rgba(0,0,0,0.2)'
+}
+
+function 创建录制按钮(文本: string, 类名: string, 提示: string): HTMLButtonElement {
+  let 按钮 = 创建元素('button', {
+    className: 类名,
+    textContent: 文本,
+    title: 提示,
+    style: {
+      padding: '8px 20px',
+      color: '#fff',
+      border: '1px solid #ef4444',
+      borderRadius: '8px',
+      fontWeight: 'bold',
+      cursor: 'pointer',
+      fontSize: '14px',
+      transition: 'all 0.2s cubic-bezier(0.4, 0, 0.2, 1)',
+      outline: 'none',
+      display: 'flex',
+      alignItems: 'center',
+      gap: '8px',
+      whiteSpace: 'nowrap',
+      flexShrink: '0',
+    },
+  })
+  按钮.setAttribute('aria-pressed', 'false')
+  应用录制按钮颜色(按钮, false)
+  按钮.onmouseenter = (): void => 应用录制按钮颜色(按钮, true)
+  按钮.onmouseleave = (): void => 应用录制按钮颜色(按钮, false)
+  return 按钮
 }
